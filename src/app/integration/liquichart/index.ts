@@ -1,4 +1,4 @@
-import { currentCoin } from '../../coin.ts';
+import { currentCoin, loadCatalogue, switchCoin } from '../../coin.ts';
 import { TIMEFRAMES } from '../../hub.ts';
 import type { Store } from '../../store.ts';
 import {
@@ -6,6 +6,8 @@ import {
   LIQUICHART_BRIDGE_VERSION,
   LIQUICHART_TIMEFRAMES,
   type LiquiChartBridgeEvent,
+  type LiquiChartBridgeAsset,
+  type LiquiChartBridgeMarket,
   type LiquiChartBridgeRequest,
   type LiquiChartBridgeResponse,
   type LiquiChartBridgeState,
@@ -38,11 +40,28 @@ const isTimeframe = (value: unknown): value is LiquiChartTimeframe =>
 const stateOf = (store: Store): LiquiChartBridgeState => {
   const timeframe = store.state.timeframe;
   if (!isTimeframe(timeframe) || TIMEFRAMES[timeframe] === undefined) throw new Error('invalid timeframe in Mapper state');
-  return { coin: currentCoin().coin, market: store.state.marketId, timeframe };
+  return {
+    coin: currentCoin().coin,
+    market: store.state.marketId,
+    timeframe,
+    selectionConfirmed: true,
+    data: {
+      status: store.state.candlesTimeframe === timeframe && store.state.candles.length > 0 ? 'ready' : 'loading',
+      market: store.state.marketId,
+      timeframe,
+      candles: store.state.candles.length,
+    },
+  };
 };
 
-const response = (request: LiquiChartBridgeRequest, origin: string, state?: LiquiChartBridgeState, error?: { code: string; message: string }): LiquiChartBridgeResponse => ({
-  protocol: PROTOCOL, version: LIQUICHART_BRIDGE_VERSION, origin, id: request.id, ok: !error, ...(state ? { state } : {}), ...(error ? { error } : {}),
+const assetsOf = async (): Promise<LiquiChartBridgeAsset[]> => (await loadCatalogue()).coins.map(coin => ({ coin: coin.coin, volumeUsd: coin.volumeUsd, price: coin.price }));
+const marketsOf = (store: Store): LiquiChartBridgeMarket[] => store.state.markets.flatMap(m => {
+  const id = m.instrumentId ?? m.id ?? '';
+  return id ? [{ id, venue: m.venue ?? '', symbol: m.symbol ?? id, marketType: m.marketType ?? '', base: m.base ?? '', quote: m.quote ?? '' }] : [];
+});
+
+const response = (request: LiquiChartBridgeRequest, origin: string, state?: LiquiChartBridgeState, error?: { code: string; message: string }, extra: { assets?: LiquiChartBridgeAsset[]; markets?: LiquiChartBridgeMarket[]; reload?: boolean; selectionConfirmed?: boolean } = {}): LiquiChartBridgeResponse => ({
+  protocol: PROTOCOL, version: LIQUICHART_BRIDGE_VERSION, origin, id: request.id, ok: !error, ...(state ? { state } : {}), ...(error ? { error } : {}), ...extra,
 });
 
 const invalid = (request: Partial<LiquiChartBridgeRequest>, origin: string, code: string, message: string): LiquiChartBridgeResponse => ({
@@ -54,7 +73,8 @@ function validRequest(value: unknown, origin: string): value is LiquiChartBridge
   const request = value as Partial<LiquiChartBridgeRequest>;
   return request.protocol === PROTOCOL && request.version === LIQUICHART_BRIDGE_VERSION && request.origin === origin &&
     typeof request.id === 'string' && request.id.length > 0 && request.id.length <= 128 &&
-    (request.command === 'get_state' || request.command === 'set_timeframe');
+    (request.command === 'get_state' || request.command === 'get_assets' || request.command === 'get_markets' ||
+      request.command === 'set_coin' || request.command === 'set_market' || request.command === 'set_timeframe');
 }
 
 export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
@@ -65,11 +85,27 @@ export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
     if (!validRequest(value, origin)) return invalid(candidate, origin, 'invalid_request', 'Invalid bridge request or origin.');
     const request = value as LiquiChartBridgeRequest;
     try {
-      if (request.command === 'get_state') return response(request, origin, stateOf(store));
+      if (request.command === 'get_state') return response(request, origin, stateOf(store), undefined, { assets: await assetsOf(), markets: marketsOf(store), selectionConfirmed: true });
+      if (request.command === 'get_assets') return response(request, origin, undefined, undefined, { assets: await assetsOf() });
+      if (request.command === 'get_markets') return response(request, origin, undefined, undefined, { markets: marketsOf(store) });
+      if (request.command === 'set_coin') {
+        const coin = typeof request.params?.coin === 'string' ? request.params.coin.trim().toUpperCase() : '';
+        const assets = await assetsOf();
+        if (!assets.some(asset => asset.coin === coin)) return response(request, origin, undefined, { code: 'unavailable_coin', message: `coin is not available: ${coin || '(empty)'}` }, { assets });
+        if (coin === currentCoin().coin) return response(request, origin, stateOf(store), undefined, { assets, markets: marketsOf(store), selectionConfirmed: true });
+        setTimeout(() => switchCoin(coin), 0);
+        return response(request, origin, undefined, undefined, { assets, reload: true, selectionConfirmed: false });
+      }
+      if (request.command === 'set_market') {
+        const market = typeof request.params?.market === 'string' ? request.params.market : '';
+        if (!marketsOf(store).some(item => item.id === market)) return response(request, origin, undefined, { code: 'unavailable_market', message: `market is not available: ${market || '(empty)'}` }, { markets: marketsOf(store) });
+        store.set({ marketId: market });
+        return response(request, origin, stateOf(store), undefined, { markets: marketsOf(store), selectionConfirmed: true });
+      }
       const timeframe = request.params?.timeframe;
       if (!isTimeframe(timeframe)) return response(request, origin, undefined, { code: 'invalid_timeframe', message: `timeframe must be one of ${LIQUICHART_TIMEFRAMES.join(', ')}` });
       store.set({ timeframe });
-      return response(request, origin, stateOf(store));
+      return response(request, origin, stateOf(store), undefined, { markets: marketsOf(store), selectionConfirmed: true });
     } catch (error) {
       return response(request, origin, undefined, { code: 'state_error', message: error instanceof Error ? error.message : String(error) });
     }
@@ -78,9 +114,22 @@ export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
   window[BRIDGE_KEY] = bridge;
   const host = window[HOST_KEY];
   host?.announce();
+  let lastDataKey = '';
   store.subscribe((state, changed) => {
-    if (!changed.has('timeframe') && !changed.has('marketId')) return;
-    const event: LiquiChartBridgeEvent = { protocol: PROTOCOL, version: LIQUICHART_BRIDGE_VERSION, origin, event: 'state_changed', state: stateOf(store) };
+    const relevant = changed.has('timeframe') || changed.has('marketId') || changed.has('candles') || changed.has('candlesTimeframe') || changed.has('markets');
+    if (!relevant) return;
+    const nextState = stateOf(store);
+    const dataKey = `${nextState.market}|${nextState.timeframe}|${nextState.data.status}`;
+    if (!changed.has('markets') && dataKey === lastDataKey) return;
+    lastDataKey = dataKey;
+    const event: LiquiChartBridgeEvent = {
+      protocol: PROTOCOL,
+      version: LIQUICHART_BRIDGE_VERSION,
+      origin,
+      event: 'state_changed',
+      state: nextState,
+      ...(changed.has('markets') ? { markets: marketsOf(store) } : {}),
+    };
     window[HOST_KEY]?.emit(event);
   });
   return bridge;
