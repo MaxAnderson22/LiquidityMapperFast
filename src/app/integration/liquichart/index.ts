@@ -3,6 +3,7 @@ import { TIMEFRAMES } from '../../hub.ts';
 import { heatmapSourceOf } from '../../scope.ts';
 import { HEAT_LIT } from '../../heatmap/scales.ts';
 import { CONTRAST } from '../../heatmap/window.ts';
+import { t } from '../../i18n.ts';
 import type { Store } from '../../store.ts';
 import {
   LIQUICHART_BRIDGE_ORIGIN,
@@ -12,6 +13,8 @@ import {
   type LiquiChartBridgeAsset,
   type LiquiChartBridgeMarket,
   type LiquiChartBridgeHeatmap,
+  type LiquiChartBridgePanel,
+  type LiquiChartPanelId,
   type LiquiChartBridgeRequest,
   type LiquiChartBridgeResponse,
   type LiquiChartBridgeState,
@@ -73,8 +76,22 @@ const heatmapOf = (store: Store): LiquiChartBridgeHeatmap => ({
   auto: store.state.heat.auto,
   smooth: store.state.heat.smooth,
 });
+// The twelve switches in toolbar.ts PANE_TOGGLES; no other Store key is addressable through this API.
+const PANELS: readonly (readonly [LiquiChartPanelId, string])[] = [
+  ['cvd', t('Flow')], ['book', t('Book')], ['profile', t('Profile')], ['depth', t('Depth')],
+  ['oi', 'OI'], ['sizes', t('Flow history')], ['ls', t('L/S')], ['stats', t('Stats')],
+  ['volume', t('Volume')], ['delta', t('Delta')], ['lt', 'LT'], ['funding', t('Funding')],
+];
+const isPanel = (value: unknown): value is LiquiChartPanelId =>
+  typeof value === 'string' && PANELS.some(([id]) => id === value);
+const panelsOf = (store: Store): LiquiChartBridgePanel[] =>
+  PANELS.map(([id, label]) => ({ id, label, active: store.state.show[id] }));
+const panelOf = (store: Store, id: LiquiChartPanelId): LiquiChartBridgePanel => {
+  const label = PANELS.find(([key]) => key === id)![1];
+  return { id, label, active: store.state.show[id] };
+};
 
-const response = (request: LiquiChartBridgeRequest, origin: string, state?: LiquiChartBridgeState, error?: { code: string; message: string }, extra: { assets?: LiquiChartBridgeAsset[]; markets?: LiquiChartBridgeMarket[]; heatmap?: LiquiChartBridgeHeatmap; reload?: boolean; selectionConfirmed?: boolean } = {}): LiquiChartBridgeResponse => ({
+const response = (request: LiquiChartBridgeRequest, origin: string, state?: LiquiChartBridgeState, error?: { code: string; message: string }, extra: { assets?: LiquiChartBridgeAsset[]; markets?: LiquiChartBridgeMarket[]; heatmap?: LiquiChartBridgeHeatmap; panels?: LiquiChartBridgePanel[]; panel?: LiquiChartBridgePanel; reload?: boolean; selectionConfirmed?: boolean } = {}): LiquiChartBridgeResponse => ({
   protocol: PROTOCOL, version: LIQUICHART_BRIDGE_VERSION, origin, id: request.id, ok: !error, ...(state ? { state } : {}), ...(error ? { error } : {}), ...extra,
 });
 
@@ -91,7 +108,8 @@ function validRequest(value: unknown, origin: string): value is LiquiChartBridge
       request.command === 'set_coin' || request.command === 'set_market' || request.command === 'set_timeframe' ||
       request.command === 'get_heatmap' || request.command === 'set_heatmap_source' || request.command === 'set_heatmap_style' ||
       request.command === 'set_heatmap_contrast' || request.command === 'set_heatmap_scale' || request.command === 'set_heatmap_lit' ||
-      request.command === 'set_heatmap_auto' || request.command === 'set_heatmap_smooth');
+      request.command === 'set_heatmap_auto' || request.command === 'set_heatmap_smooth' ||
+      request.command === 'get_panels' || request.command === 'get_panel_state' || request.command === 'set_panel');
 }
 
 export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
@@ -102,10 +120,25 @@ export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
     if (!validRequest(value, origin)) return invalid(candidate, origin, 'invalid_request', 'Invalid bridge request or origin.');
     const request = value as LiquiChartBridgeRequest;
     try {
-      if (request.command === 'get_state') return response(request, origin, stateOf(store), undefined, { assets: await assetsOf(), markets: marketsOf(store), heatmap: heatmapOf(store), selectionConfirmed: true });
+      if (request.command === 'get_state') return response(request, origin, stateOf(store), undefined, { assets: await assetsOf(), markets: marketsOf(store), heatmap: heatmapOf(store), panels: panelsOf(store), selectionConfirmed: true });
       if (request.command === 'get_assets') return response(request, origin, undefined, undefined, { assets: await assetsOf() });
       if (request.command === 'get_markets') return response(request, origin, undefined, undefined, { markets: marketsOf(store) });
       if (request.command === 'get_heatmap') return response(request, origin, undefined, undefined, { heatmap: heatmapOf(store) });
+      if (request.command === 'get_panels') return response(request, origin, undefined, undefined, { panels: panelsOf(store) });
+      if (request.command === 'get_panel_state' || request.command === 'set_panel') {
+        const id = request.params?.panel;
+        if (!isPanel(id)) return response(request, origin, undefined, { code: 'invalid_panel', message: 'unknown panel' }, { panels: panelsOf(store) });
+        if (request.command === 'get_panel_state') return response(request, origin, undefined, undefined, { panel: panelOf(store, id) });
+        const active = request.params?.active;
+        if (typeof active !== 'boolean') return response(request, origin, undefined, { code: 'invalid_panel_state', message: 'active must be boolean' }, { panel: panelOf(store, id) });
+        if (store.state.show[id] !== active || (id === 'depth' && active && !store.state.depthFirst)) {
+          // Match the original toolbar switch, including Depth's restoration of its first pane.
+          store.set({ show: { ...store.state.show, [id]: active }, ...(id === 'depth' && active ? { depthFirst: true } : {}) });
+        }
+        const effective = panelOf(store, id);
+        if (effective.active !== active) return response(request, origin, undefined, { code: 'panel_not_confirmed', message: 'panel state was not confirmed' }, { panel: effective, panels: panelsOf(store) });
+        return response(request, origin, undefined, undefined, { panel: effective, panels: panelsOf(store) });
+      }
       if (request.command.startsWith('set_heatmap_')) {
         const field = request.command.slice('set_heatmap_'.length);
         const value = request.params?.[field as keyof NonNullable<LiquiChartBridgeRequest['params']>];
@@ -158,7 +191,16 @@ export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
   host?.announce();
   let lastDataKey = '';
   let lastHeatmapKey = JSON.stringify(heatmapOf(store));
+  let lastPanelsKey = JSON.stringify(panelsOf(store).map(panel => panel.active));
   store.subscribe((state, changed) => {
+    if (changed.has('show')) {
+      const panels = panelsOf(store);
+      const key = JSON.stringify(panels.map(panel => panel.active));
+      if (key !== lastPanelsKey) {
+        lastPanelsKey = key;
+        window[HOST_KEY]?.emit({ protocol: PROTOCOL, version: LIQUICHART_BRIDGE_VERSION, origin, event: 'panels_changed', panels });
+      }
+    }
     if (changed.has('heat') || changed.has('heatmapSource') || changed.has('levels')) {
       const heatmap = heatmapOf(store);
       const key = JSON.stringify(heatmap);

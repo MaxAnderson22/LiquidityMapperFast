@@ -6,7 +6,9 @@ export type LiquiChartTimeframe = typeof LIQUICHART_TIMEFRAMES[number];
 
 export type LiquiChartBridgeCommand = 'get_state' | 'get_assets' | 'get_markets' | 'set_coin' | 'set_market' | 'set_timeframe' |
   'get_heatmap' | 'set_heatmap_source' | 'set_heatmap_style' | 'set_heatmap_contrast' | 'set_heatmap_scale' |
-  'set_heatmap_lit' | 'set_heatmap_auto' | 'set_heatmap_smooth';
+  'set_heatmap_lit' | 'set_heatmap_auto' | 'set_heatmap_smooth' | 'get_panels' | 'get_panel_state' | 'set_panel';
+export type LiquiChartPanelId = 'cvd' | 'book' | 'profile' | 'depth' | 'oi' | 'sizes' | 'ls' | 'stats' | 'volume' | 'delta' | 'lt' | 'funding';
+export interface LiquiChartBridgePanel { id: LiquiChartPanelId; label: string; active: boolean }
 
 export interface LiquiChartBridgeRequest {
   protocol: 'liquichart.bridge';
@@ -14,7 +16,7 @@ export interface LiquiChartBridgeRequest {
   origin: string;
   id: string;
   command: LiquiChartBridgeCommand;
-  params?: { coin?: unknown; market?: unknown; timeframe?: unknown; source?: unknown; style?: unknown; contrast?: unknown; scale?: unknown; lit?: unknown; auto?: unknown; smooth?: unknown };
+  params?: { coin?: unknown; market?: unknown; timeframe?: unknown; source?: unknown; style?: unknown; contrast?: unknown; scale?: unknown; lit?: unknown; auto?: unknown; smooth?: unknown; panel?: unknown; active?: unknown };
 }
 
 export interface LiquiChartBridgeAsset { coin: string; volumeUsd: number; price: number }
@@ -48,6 +50,8 @@ export interface LiquiChartBridgeResponse {
   assets?: LiquiChartBridgeAsset[];
   markets?: LiquiChartBridgeMarket[];
   heatmap?: LiquiChartBridgeHeatmap;
+  panels?: LiquiChartBridgePanel[];
+  panel?: LiquiChartBridgePanel;
   reload?: boolean;
   selectionConfirmed?: boolean;
   error?: { code: string; message: string };
@@ -57,8 +61,9 @@ export interface LiquiChartBridgeEvent {
   protocol: 'liquichart.bridge';
   version: typeof LIQUICHART_BRIDGE_VERSION;
   origin: string;
-  event: 'ready' | 'state_changed' | 'heatmap_changed';
+  event: 'ready' | 'state_changed' | 'heatmap_changed' | 'panels_changed';
   state?: LiquiChartBridgeState;
   markets?: LiquiChartBridgeMarket[];
   heatmap?: LiquiChartBridgeHeatmap;
+  panels?: LiquiChartBridgePanel[];
 }
