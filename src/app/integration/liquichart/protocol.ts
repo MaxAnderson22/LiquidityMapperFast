@@ -4,7 +4,9 @@ export const LIQUICHART_BRIDGE_ORIGIN = 'http://127.0.0.1:8787' as const;
 export const LIQUICHART_TIMEFRAMES = ['1m', '5m', '15m', '30m', '1h', '4h', '1d'] as const;
 export type LiquiChartTimeframe = typeof LIQUICHART_TIMEFRAMES[number];
 
-export type LiquiChartBridgeCommand = 'get_state' | 'get_assets' | 'get_markets' | 'set_coin' | 'set_market' | 'set_timeframe';
+export type LiquiChartBridgeCommand = 'get_state' | 'get_assets' | 'get_markets' | 'set_coin' | 'set_market' | 'set_timeframe' |
+  'get_heatmap' | 'set_heatmap_source' | 'set_heatmap_style' | 'set_heatmap_contrast' | 'set_heatmap_scale' |
+  'set_heatmap_lit' | 'set_heatmap_auto' | 'set_heatmap_smooth';
 
 export interface LiquiChartBridgeRequest {
   protocol: 'liquichart.bridge';
@@ -12,11 +14,21 @@ export interface LiquiChartBridgeRequest {
   origin: string;
   id: string;
   command: LiquiChartBridgeCommand;
-  params?: { coin?: unknown; market?: unknown; timeframe?: unknown };
+  params?: { coin?: unknown; market?: unknown; timeframe?: unknown; source?: unknown; style?: unknown; contrast?: unknown; scale?: unknown; lit?: unknown; auto?: unknown; smooth?: unknown };
 }
 
 export interface LiquiChartBridgeAsset { coin: string; volumeUsd: number; price: number }
 export interface LiquiChartBridgeMarket { id: string; venue: string; symbol: string; marketType: string; base: string; quote: string }
+export interface LiquiChartBridgeHeatmap {
+  source: string;
+  sources: string[];
+  style: 'size' | 'sides';
+  contrast: number;
+  scale: 'classic' | 'apart' | 'walls';
+  lit: number;
+  auto: boolean;
+  smooth: 'auto' | 'off';
+}
 
 export interface LiquiChartBridgeState {
   coin: string;
@@ -35,6 +47,7 @@ export interface LiquiChartBridgeResponse {
   state?: LiquiChartBridgeState;
   assets?: LiquiChartBridgeAsset[];
   markets?: LiquiChartBridgeMarket[];
+  heatmap?: LiquiChartBridgeHeatmap;
   reload?: boolean;
   selectionConfirmed?: boolean;
   error?: { code: string; message: string };
@@ -44,7 +57,8 @@ export interface LiquiChartBridgeEvent {
   protocol: 'liquichart.bridge';
   version: typeof LIQUICHART_BRIDGE_VERSION;
   origin: string;
-  event: 'ready' | 'state_changed';
-  state: LiquiChartBridgeState;
+  event: 'ready' | 'state_changed' | 'heatmap_changed';
+  state?: LiquiChartBridgeState;
   markets?: LiquiChartBridgeMarket[];
+  heatmap?: LiquiChartBridgeHeatmap;
 }

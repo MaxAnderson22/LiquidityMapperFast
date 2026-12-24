@@ -1,5 +1,8 @@
 import { currentCoin, loadCatalogue, switchCoin } from '../../coin.ts';
 import { TIMEFRAMES } from '../../hub.ts';
+import { heatmapSourceOf } from '../../scope.ts';
+import { HEAT_LIT } from '../../heatmap/scales.ts';
+import { CONTRAST } from '../../heatmap/window.ts';
 import type { Store } from '../../store.ts';
 import {
   LIQUICHART_BRIDGE_ORIGIN,
@@ -8,6 +11,7 @@ import {
   type LiquiChartBridgeEvent,
   type LiquiChartBridgeAsset,
   type LiquiChartBridgeMarket,
+  type LiquiChartBridgeHeatmap,
   type LiquiChartBridgeRequest,
   type LiquiChartBridgeResponse,
   type LiquiChartBridgeState,
@@ -59,8 +63,18 @@ const marketsOf = (store: Store): LiquiChartBridgeMarket[] => store.state.market
   const id = m.instrumentId ?? m.id ?? '';
   return id ? [{ id, venue: m.venue ?? '', symbol: m.symbol ?? id, marketType: m.marketType ?? '', base: m.base ?? '', quote: m.quote ?? '' }] : [];
 });
+const heatmapOf = (store: Store): LiquiChartBridgeHeatmap => ({
+  source: heatmapSourceOf(store.state),
+  sources: ['aggregated', ...new Set((store.state.levels?.books ?? []).map(book => book.id))],
+  style: store.state.heat.style,
+  contrast: store.state.heat.contrast,
+  scale: store.state.heat.scale,
+  lit: store.state.heat.lit,
+  auto: store.state.heat.auto,
+  smooth: store.state.heat.smooth,
+});
 
-const response = (request: LiquiChartBridgeRequest, origin: string, state?: LiquiChartBridgeState, error?: { code: string; message: string }, extra: { assets?: LiquiChartBridgeAsset[]; markets?: LiquiChartBridgeMarket[]; reload?: boolean; selectionConfirmed?: boolean } = {}): LiquiChartBridgeResponse => ({
+const response = (request: LiquiChartBridgeRequest, origin: string, state?: LiquiChartBridgeState, error?: { code: string; message: string }, extra: { assets?: LiquiChartBridgeAsset[]; markets?: LiquiChartBridgeMarket[]; heatmap?: LiquiChartBridgeHeatmap; reload?: boolean; selectionConfirmed?: boolean } = {}): LiquiChartBridgeResponse => ({
   protocol: PROTOCOL, version: LIQUICHART_BRIDGE_VERSION, origin, id: request.id, ok: !error, ...(state ? { state } : {}), ...(error ? { error } : {}), ...extra,
 });
 
@@ -74,7 +88,10 @@ function validRequest(value: unknown, origin: string): value is LiquiChartBridge
   return request.protocol === PROTOCOL && request.version === LIQUICHART_BRIDGE_VERSION && request.origin === origin &&
     typeof request.id === 'string' && request.id.length > 0 && request.id.length <= 128 &&
     (request.command === 'get_state' || request.command === 'get_assets' || request.command === 'get_markets' ||
-      request.command === 'set_coin' || request.command === 'set_market' || request.command === 'set_timeframe');
+      request.command === 'set_coin' || request.command === 'set_market' || request.command === 'set_timeframe' ||
+      request.command === 'get_heatmap' || request.command === 'set_heatmap_source' || request.command === 'set_heatmap_style' ||
+      request.command === 'set_heatmap_contrast' || request.command === 'set_heatmap_scale' || request.command === 'set_heatmap_lit' ||
+      request.command === 'set_heatmap_auto' || request.command === 'set_heatmap_smooth');
 }
 
 export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
@@ -85,9 +102,34 @@ export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
     if (!validRequest(value, origin)) return invalid(candidate, origin, 'invalid_request', 'Invalid bridge request or origin.');
     const request = value as LiquiChartBridgeRequest;
     try {
-      if (request.command === 'get_state') return response(request, origin, stateOf(store), undefined, { assets: await assetsOf(), markets: marketsOf(store), selectionConfirmed: true });
+      if (request.command === 'get_state') return response(request, origin, stateOf(store), undefined, { assets: await assetsOf(), markets: marketsOf(store), heatmap: heatmapOf(store), selectionConfirmed: true });
       if (request.command === 'get_assets') return response(request, origin, undefined, undefined, { assets: await assetsOf() });
       if (request.command === 'get_markets') return response(request, origin, undefined, undefined, { markets: marketsOf(store) });
+      if (request.command === 'get_heatmap') return response(request, origin, undefined, undefined, { heatmap: heatmapOf(store) });
+      if (request.command.startsWith('set_heatmap_')) {
+        const field = request.command.slice('set_heatmap_'.length);
+        const value = request.params?.[field as keyof NonNullable<LiquiChartBridgeRequest['params']>];
+        const h = store.state.heat;
+        const valid = field === 'source' ? typeof value === 'string' && heatmapOf(store).sources.includes(value) :
+          field === 'style' ? value === 'size' || value === 'sides' :
+          field === 'contrast' ? typeof value === 'number' && Number.isInteger(value) && value >= CONTRAST.min && value <= CONTRAST.max :
+          field === 'scale' ? value === 'classic' || value === 'apart' || value === 'walls' :
+          field === 'lit' ? typeof value === 'number' && Number.isFinite(value) && value >= HEAT_LIT.min && value <= HEAT_LIT.max && Math.abs(value * 10 - Math.round(value * 10)) < 1e-8 :
+          field === 'auto' ? typeof value === 'boolean' :
+          field === 'smooth' ? value === 'auto' || value === 'off' : false;
+        if (!valid) return response(request, origin, undefined, { code: 'invalid_heatmap_value', message: `invalid ${field} value` }, { heatmap: heatmapOf(store) });
+        if (field === 'source') store.set({ heatmapSource: value as string });
+        else if (field === 'style') store.set({ heat: { ...h, style: value as 'size' | 'sides' } });
+        else if (field === 'contrast') store.set({ heat: { ...h, contrast: value as number } });
+        else if (field === 'scale') store.set({ heat: { ...h, scale: value as 'classic' | 'apart' | 'walls' } });
+        else if (field === 'lit') store.set({ heat: { ...h, lit: value as number } });
+        else if (field === 'auto') store.set({ heat: { ...h, auto: value as boolean } });
+        else if (field === 'smooth') store.set({ heat: { ...h, smooth: value as 'auto' | 'off' } });
+        const effective = heatmapOf(store);
+        if (effective[field as keyof LiquiChartBridgeHeatmap] !== value)
+          return response(request, origin, undefined, { code: 'heatmap_not_confirmed', message: `${field} was not confirmed` }, { heatmap: effective });
+        return response(request, origin, undefined, undefined, { heatmap: effective });
+      }
       if (request.command === 'set_coin') {
         const coin = typeof request.params?.coin === 'string' ? request.params.coin.trim().toUpperCase() : '';
         const assets = await assetsOf();
@@ -115,7 +157,16 @@ export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
   const host = window[HOST_KEY];
   host?.announce();
   let lastDataKey = '';
+  let lastHeatmapKey = JSON.stringify(heatmapOf(store));
   store.subscribe((state, changed) => {
+    if (changed.has('heat') || changed.has('heatmapSource') || changed.has('levels')) {
+      const heatmap = heatmapOf(store);
+      const key = JSON.stringify(heatmap);
+      if (key !== lastHeatmapKey) {
+        lastHeatmapKey = key;
+        window[HOST_KEY]?.emit({ protocol: PROTOCOL, version: LIQUICHART_BRIDGE_VERSION, origin, event: 'heatmap_changed', heatmap });
+      }
+    }
     const relevant = changed.has('timeframe') || changed.has('marketId') || changed.has('candles') || changed.has('candlesTimeframe') || changed.has('markets');
     if (!relevant) return;
     const nextState = stateOf(store);
