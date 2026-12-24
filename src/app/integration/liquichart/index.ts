@@ -1,12 +1,19 @@
 import { currentCoin, loadCatalogue, switchCoin } from '../../coin.ts';
+import { readColor } from '../../anchors/anchors.ts';
+import { withCandleColor, CANDLE_DIRECTIONS, CANDLE_PARTS } from '../../candle-colours.ts';
+import { chartChoiceOf, chartChoicePatch, readChartChoice } from '../../chart-type.ts';
+import { loadCustomThemes, registerCustomThemes } from '../../custom-themes.ts';
+import { isCoarse, isPhone } from '../../device.ts';
 import { TIMEFRAMES } from '../../hub.ts';
 import { heatmapSourceOf } from '../../scope.ts';
 import { HEAT_LIT } from '../../heatmap/scales.ts';
 import { CONTRAST } from '../../heatmap/window.ts';
-import { t } from '../../i18n.ts';
+import { LANGUAGES, language, saveLanguage, savedLanguage, t } from '../../i18n.ts';
 import { liqLevelsUrl } from '../../liq-url.ts';
 import { togglePatch, type Feature } from '../../shortcuts.ts';
 import { pressPositions } from '../../positions/switch.ts';
+import { autoTheme, prefersDark, themeChange } from '../../store.ts';
+import { PALETTES, THEME_ORDER } from '../../theme.ts';
 import type { Positions } from '../../positions/positions.ts';
 import type { Store } from '../../store.ts';
 import {
@@ -23,6 +30,7 @@ import {
   type LiquiChartChartToolId,
   type LiquiChartBridgeAlert,
   type LiquiChartAlertId,
+  type LiquiChartBridgeVisualSettings,
   type LiquiChartBridgeRequest,
   type LiquiChartBridgeResponse,
   type LiquiChartBridgeState,
@@ -140,8 +148,20 @@ const alertOf = (store: Store, id: LiquiChartAlertId): LiquiChartBridgeAlert => 
   ...(id === 'sounds' ? { status: !store.state.sounds.on ? 'off' as const : store.state.soundState === 'running' ? 'running' as const : 'locked' as const } : {}),
 });
 const alertsOf = (store: Store): LiquiChartBridgeAlert[] => ALERTS.map(([id]) => alertOf(store, id));
+const visualOf = (store: Store): LiquiChartBridgeVisualSettings => {
+  const s = store.state;
+  return {
+    scope: s.scope, chartType: chartChoiceOf(s.chartType, s.show.candles), candleColors: s.candleColors,
+    extremeTags: s.extremeTags, themeChoice: s.themePicked ? s.theme : 'auto', theme: s.theme,
+    themes: [{ id: 'auto', label: t('Automatic') }, ...THEME_ORDER.map(id => ({ id, label: PALETTES[id]!.label })),
+      ...loadCustomThemes().map(theme => ({ id: theme.id, label: theme.name }))],
+    languageChoice: savedLanguage(), effectiveLanguage: language(),
+    languages: [{ id: 'auto', label: t('Automatic') }, ...LANGUAGES.map(item => ({ id: item.code, label: item.name }))],
+    timeZone: s.timeZone, units: s.units,
+  };
+};
 
-const response = (request: LiquiChartBridgeRequest, origin: string, state?: LiquiChartBridgeState, error?: { code: string; message: string }, extra: { assets?: LiquiChartBridgeAsset[]; markets?: LiquiChartBridgeMarket[]; heatmap?: LiquiChartBridgeHeatmap; panels?: LiquiChartBridgePanel[]; panel?: LiquiChartBridgePanel; chartTools?: LiquiChartBridgeChartTool[]; chartTool?: LiquiChartBridgeChartTool; alerts?: LiquiChartBridgeAlert[]; alert?: LiquiChartBridgeAlert; waveStrength?: number; reload?: boolean; selectionConfirmed?: boolean } = {}): LiquiChartBridgeResponse => ({
+const response = (request: LiquiChartBridgeRequest, origin: string, state?: LiquiChartBridgeState, error?: { code: string; message: string }, extra: { assets?: LiquiChartBridgeAsset[]; markets?: LiquiChartBridgeMarket[]; heatmap?: LiquiChartBridgeHeatmap; panels?: LiquiChartBridgePanel[]; panel?: LiquiChartBridgePanel; chartTools?: LiquiChartBridgeChartTool[]; chartTool?: LiquiChartBridgeChartTool; alerts?: LiquiChartBridgeAlert[]; alert?: LiquiChartBridgeAlert; waveStrength?: number; visual?: LiquiChartBridgeVisualSettings; reload?: boolean; selectionConfirmed?: boolean } = {}): LiquiChartBridgeResponse => ({
   protocol: PROTOCOL, version: LIQUICHART_BRIDGE_VERSION, origin, id: request.id, ok: !error, ...(state ? { state } : {}), ...(error ? { error } : {}), ...extra,
 });
 
@@ -161,7 +181,10 @@ function validRequest(value: unknown, origin: string): value is LiquiChartBridge
       request.command === 'set_heatmap_auto' || request.command === 'set_heatmap_smooth' ||
       request.command === 'get_panels' || request.command === 'get_panel_state' || request.command === 'set_panel' ||
       request.command === 'get_chart_tools' || request.command === 'get_chart_tool_state' || request.command === 'set_chart_tool' ||
-      request.command === 'get_alerts' || request.command === 'get_alert_state' || request.command === 'set_alert' || request.command === 'set_wave_strength');
+      request.command === 'get_alerts' || request.command === 'get_alert_state' || request.command === 'set_alert' || request.command === 'set_wave_strength' ||
+      request.command === 'get_visual_settings' || request.command === 'set_scope' || request.command === 'set_chart_type' ||
+      request.command === 'set_candle_color' || request.command === 'set_extreme_tags' || request.command === 'set_theme' ||
+      request.command === 'set_language' || request.command === 'set_time_zone' || request.command === 'set_units');
 }
 
 export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
@@ -173,13 +196,83 @@ export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
     if (!validRequest(value, origin)) return invalid(candidate, origin, 'invalid_request', 'Invalid bridge request or origin.');
     const request = value as LiquiChartBridgeRequest;
     try {
-      if (request.command === 'get_state') return response(request, origin, stateOf(store), undefined, { assets: await assetsOf(), markets: marketsOf(store), heatmap: heatmapOf(store), panels: panelsOf(store), chartTools: chartToolsOf(store, positions), alerts: alertsOf(store), waveStrength: store.state.waveStrength, selectionConfirmed: true });
+      if (request.command === 'get_state') return response(request, origin, stateOf(store), undefined, { assets: await assetsOf(), markets: marketsOf(store), heatmap: heatmapOf(store), panels: panelsOf(store), chartTools: chartToolsOf(store, positions), alerts: alertsOf(store), waveStrength: store.state.waveStrength, visual: visualOf(store), selectionConfirmed: true });
       if (request.command === 'get_assets') return response(request, origin, undefined, undefined, { assets: await assetsOf() });
       if (request.command === 'get_markets') return response(request, origin, undefined, undefined, { markets: marketsOf(store) });
       if (request.command === 'get_heatmap') return response(request, origin, undefined, undefined, { heatmap: heatmapOf(store) });
       if (request.command === 'get_panels') return response(request, origin, undefined, undefined, { panels: panelsOf(store) });
       if (request.command === 'get_chart_tools') return response(request, origin, undefined, undefined, { chartTools: chartToolsOf(store, positions) });
       if (request.command === 'get_alerts') return response(request, origin, undefined, undefined, { alerts: alertsOf(store), waveStrength: store.state.waveStrength });
+      if (request.command === 'get_visual_settings') return response(request, origin, undefined, undefined, { visual: visualOf(store) });
+      if (request.command === 'set_scope') {
+        const scope = request.params?.scope;
+        if (scope !== 'all' && scope !== 'spot' && scope !== 'perp') return response(request, origin, undefined, { code: 'invalid_scope', message: 'unknown scope' }, { visual: visualOf(store) });
+        store.set({ scope });
+        return response(request, origin, undefined, store.state.scope === scope ? undefined : { code: 'scope_not_confirmed', message: 'scope was not confirmed' }, { visual: visualOf(store) });
+      }
+      if (request.command === 'set_chart_type') {
+        const choice = typeof request.params?.chartType === 'string' ? readChartChoice(request.params.chartType) : null;
+        if (!choice) return response(request, origin, undefined, { code: 'invalid_chart_type', message: 'unknown chart type' }, { visual: visualOf(store) });
+        store.set(chartChoicePatch(choice, store.state.show));
+        const effective = chartChoiceOf(store.state.chartType, store.state.show.candles);
+        return response(request, origin, undefined, effective === choice ? undefined : { code: 'chart_type_not_confirmed', message: 'chart type was not confirmed' }, { visual: visualOf(store) });
+      }
+      if (request.command === 'set_candle_color') {
+        const direction = request.params?.direction, part = request.params?.part, color = request.params?.color;
+        if (!CANDLE_DIRECTIONS.includes(direction as 'up' | 'down') || !CANDLE_PARTS.includes(part as 'body' | 'border' | 'wick') ||
+          (color !== null && !readColor(color)))
+          return response(request, origin, undefined, { code: 'invalid_candle_color', message: 'use a direction, part and #rrggbb color or null' }, { visual: visualOf(store) });
+        const side = direction as 'up' | 'down', piece = part as 'body' | 'border' | 'wick';
+        const wanted = color === null ? undefined : readColor(color)!;
+        store.set({ candleColors: withCandleColor(store.state.candleColors, side, piece, color as string | null) });
+        const effective = store.state.candleColors[side][piece];
+        return response(request, origin, undefined, effective === wanted ? undefined : { code: 'candle_color_not_confirmed', message: 'candle color was not confirmed' }, { visual: visualOf(store) });
+      }
+      if (request.command === 'set_extreme_tags') {
+        const value = request.params?.extremeTags;
+        if (typeof value !== 'boolean') return response(request, origin, undefined, { code: 'invalid_extreme_tags', message: 'extremeTags must be boolean' }, { visual: visualOf(store) });
+        store.set({ extremeTags: value });
+        return response(request, origin, undefined, store.state.extremeTags === value ? undefined : { code: 'extreme_tags_not_confirmed', message: 'extreme tags were not confirmed' }, { visual: visualOf(store) });
+      }
+      if (request.command === 'set_theme') {
+        const choice = request.params?.theme;
+        if (typeof choice !== 'string') return response(request, origin, undefined, { code: 'invalid_theme', message: 'unknown theme' }, { visual: visualOf(store) });
+        const custom = loadCustomThemes();
+        const allowed = choice === 'auto' || THEME_ORDER.some(id => id === choice) || custom.some(theme => theme.id === choice);
+        if (!allowed) return response(request, origin, undefined, { code: 'unavailable_theme', message: 'theme is not available' }, { visual: visualOf(store) });
+        registerCustomThemes(custom);
+        const id = choice === 'auto' ? autoTheme(isPhone() && isCoarse(), prefersDark()) : choice;
+        store.set(themeChange(store.state, id, choice !== 'auto'));
+        const effective = visualOf(store);
+        return response(request, origin, undefined, effective.themeChoice === choice && effective.theme === id ? undefined : { code: 'theme_not_confirmed', message: 'theme was not confirmed' }, { visual: effective });
+      }
+      if (request.command === 'set_language') {
+        const choice = request.params?.language;
+        if (typeof choice !== 'string' || (choice !== 'auto' && !LANGUAGES.some(item => item.code === choice)))
+          return response(request, origin, undefined, { code: 'invalid_language', message: 'language is not available' }, { visual: visualOf(store) });
+        const previous = savedLanguage();
+        if (choice !== previous) saveLanguage(choice);
+        if (savedLanguage() !== choice) return response(request, origin, undefined, { code: 'language_not_saved', message: 'browser storage did not keep the language' }, { visual: visualOf(store) });
+        const url = new URL(window.location.href), overridden = url.searchParams.has('lang');
+        if (overridden) url.searchParams.delete('lang');
+        if (choice !== previous || overridden) {
+          setTimeout(() => { if (overridden) window.location.replace(url); else window.location.reload(); }, 0);
+          return response(request, origin, undefined, undefined, { visual: visualOf(store), reload: true, selectionConfirmed: false });
+        }
+        return response(request, origin, undefined, undefined, { visual: visualOf(store) });
+      }
+      if (request.command === 'set_time_zone') {
+        const timeZone = request.params?.timeZone;
+        if (timeZone !== 'local' && timeZone !== 'utc') return response(request, origin, undefined, { code: 'invalid_time_zone', message: 'unknown time zone' }, { visual: visualOf(store) });
+        store.set({ timeZone });
+        return response(request, origin, undefined, store.state.timeZone === timeZone ? undefined : { code: 'time_zone_not_confirmed', message: 'time zone was not confirmed' }, { visual: visualOf(store) });
+      }
+      if (request.command === 'set_units') {
+        const units = request.params?.units;
+        if (units !== 'usd' && units !== 'coin') return response(request, origin, undefined, { code: 'invalid_units', message: 'unknown units' }, { visual: visualOf(store) });
+        store.set({ units });
+        return response(request, origin, undefined, store.state.units === units ? undefined : { code: 'units_not_confirmed', message: 'units were not confirmed' }, { visual: visualOf(store) });
+      }
       if (request.command === 'get_alert_state' || request.command === 'set_alert') {
         const id = request.params?.alert;
         if (!isAlert(id)) return response(request, origin, undefined, { code: 'invalid_alert', message: 'unknown alert' }, { alerts: alertsOf(store) });
@@ -283,6 +376,7 @@ export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
   };
   let lastChartToolsKey = JSON.stringify(chartToolsOf(store, positions));
   let lastAlertsKey = JSON.stringify([alertsOf(store), store.state.waveStrength]);
+  let lastVisualKey = JSON.stringify(visualOf(store));
   const refreshTools = (): void => {
     const chartTools = chartToolsOf(store, positions);
     const key = JSON.stringify(chartTools);
@@ -303,6 +397,14 @@ export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
   let lastHeatmapKey = JSON.stringify(heatmapOf(store));
   let lastPanelsKey = JSON.stringify(panelsOf(store).map(panel => panel.active));
   store.subscribe((state, changed) => {
+    if (changed.has('scope') || changed.has('chartType') || changed.has('show') || changed.has('candleColors') ||
+      changed.has('extremeTags') || changed.has('theme') || changed.has('themePicked') || changed.has('timeZone') || changed.has('units')) {
+      const visual = visualOf(store), key = JSON.stringify(visual);
+      if (key !== lastVisualKey) {
+        lastVisualKey = key;
+        window[HOST_KEY]?.emit({ protocol: PROTOCOL, version: LIQUICHART_BRIDGE_VERSION, origin, event: 'visual_changed', visual });
+      }
+    }
     if (changed.has('highlight') || changed.has('sounds') || changed.has('soundState') || changed.has('material') || changed.has('waveStrength')) {
       const alerts = alertsOf(store), waveStrength = state.waveStrength;
       const key = JSON.stringify([alerts, waveStrength]);
