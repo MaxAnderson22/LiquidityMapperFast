@@ -10,7 +10,12 @@ export type LiquiChartBridgeCommand = 'get_state' | 'get_assets' | 'get_markets'
   'get_chart_tools' | 'get_chart_tool_state' | 'set_chart_tool' |
   'get_alerts' | 'get_alert_state' | 'set_alert' | 'set_wave_strength' |
   'get_visual_settings' | 'set_scope' | 'set_chart_type' | 'set_candle_color' | 'set_extreme_tags' |
-  'set_theme' | 'set_language' | 'set_time_zone' | 'set_units';
+  'set_theme' | 'set_language' | 'set_time_zone' | 'set_units' |
+  'get_navigation' | 'navigation_recenter' | 'navigation_goto' | 'navigation_pan' | 'navigation_zoom' | 'replay_playing' | 'replay_speed' | 'replay_live' |
+  'get_layout' | 'layout_maximize' | 'layout_flow_tab' | 'layout_order' | 'layout_height' | 'layout_dock' | 'layout_width' |
+  'layout_apply_preset' | 'layout_apply_saved' | 'layout_save' | 'layout_update' | 'layout_rename' | 'layout_duplicate' | 'layout_remove' |
+  'get_drawings' | 'draw_arm' | 'draw_cancel' | 'draw_find' | 'draw_duplicate' | 'draw_remove' | 'draw_lock' | 'draw_hide' | 'draw_text' | 'draw_color' | 'draw_width' | 'draw_dashed' |
+  'draw_magnet' | 'draw_undo' | 'draw_redo' | 'draw_inspect' | 'range_arm' | 'range_stop';
 export type LiquiChartPanelId = 'cvd' | 'book' | 'profile' | 'depth' | 'oi' | 'sizes' | 'ls' | 'stats' | 'volume' | 'delta' | 'lt' | 'funding';
 export interface LiquiChartBridgePanel { id: LiquiChartPanelId; label: string; active: boolean }
 export type LiquiChartChartToolId = 'footprint' | 'trades' | 'liquidations' | 'liqLevels' | 'positions' | 'absorption' | 'traded' | 'tpo' | 'keyLevels' | 'vwap' | 'scripts';
@@ -38,7 +43,7 @@ export interface LiquiChartBridgeRequest {
   origin: string;
   id: string;
   command: LiquiChartBridgeCommand;
-  params?: { coin?: unknown; market?: unknown; timeframe?: unknown; source?: unknown; style?: unknown; contrast?: unknown; scale?: unknown; lit?: unknown; auto?: unknown; smooth?: unknown; panel?: unknown; tool?: unknown; alert?: unknown; active?: unknown; strength?: unknown; scope?: unknown; chartType?: unknown; direction?: unknown; part?: unknown; color?: unknown; extremeTags?: unknown; theme?: unknown; language?: unknown; timeZone?: unknown; units?: unknown };
+  params?: { coin?: unknown; market?: unknown; timeframe?: unknown; source?: unknown; style?: unknown; contrast?: unknown; scale?: unknown; lit?: unknown; auto?: unknown; smooth?: unknown; panel?: unknown; tool?: unknown; alert?: unknown; active?: unknown; strength?: unknown; scope?: unknown; chartType?: unknown; direction?: unknown; part?: unknown; color?: unknown; extremeTags?: unknown; theme?: unknown; language?: unknown; timeZone?: unknown; units?: unknown; pane?: unknown; view?: unknown; height?: unknown; width?: unknown; side?: unknown; id?: unknown; name?: unknown; newName?: unknown; withSettings?: unknown; playing?: unknown; speed?: unknown; magnet?: unknown; text?: unknown; dashed?: unknown };
 }
 
 export interface LiquiChartBridgeAsset { coin: string; volumeUsd: number; price: number }
@@ -82,6 +87,9 @@ export interface LiquiChartBridgeResponse {
   visual?: LiquiChartBridgeVisualSettings;
   reload?: boolean;
   selectionConfirmed?: boolean;
+  navigation?: Record<string, unknown>;
+  layout?: Record<string, unknown>;
+  drawings?: Record<string, unknown>;
   error?: { code: string; message: string };
 }
 
@@ -89,7 +97,7 @@ export interface LiquiChartBridgeEvent {
   protocol: 'liquichart.bridge';
   version: typeof LIQUICHART_BRIDGE_VERSION;
   origin: string;
-  event: 'ready' | 'state_changed' | 'heatmap_changed' | 'panels_changed' | 'chart_tools_changed' | 'alerts_changed' | 'visual_changed';
+  event: 'ready' | 'state_changed' | 'heatmap_changed' | 'panels_changed' | 'chart_tools_changed' | 'alerts_changed' | 'visual_changed' | 'navigation_changed' | 'layout_changed' | 'drawings_changed';
   state?: LiquiChartBridgeState;
   markets?: LiquiChartBridgeMarket[];
   heatmap?: LiquiChartBridgeHeatmap;
@@ -98,4 +106,7 @@ export interface LiquiChartBridgeEvent {
   alerts?: LiquiChartBridgeAlert[];
   waveStrength?: number;
   visual?: LiquiChartBridgeVisualSettings;
+  navigation?: Record<string, unknown>;
+  layout?: Record<string, unknown>;
+  drawings?: Record<string, unknown>;
 }

@@ -47,6 +47,19 @@ export class ReplayBar {
     this.#sync();
   }
 
+  /** Keep the original replay controls and Store in sync with an external command. */
+  setPlaying(playing: boolean): void {
+    if (!replaying()) return;
+    if (playing) playReplay(); else pauseReplay();
+    this.#sync();
+  }
+
+  setSpeed(speed: ReplaySpeed): void {
+    if (!replaying() || !REPLAY_SPEEDS.includes(speed)) return;
+    setReplaySpeed(speed);
+    this.#sync();
+  }
+
   /** Back to live; with a `note`, the bar says it for a few seconds before it goes. */
   stop(note = ''): void {
     if (!replaying()) return;

@@ -26,6 +26,7 @@ const sameName = (a: string, b: string): boolean => a.toLocaleLowerCase() === b.
  */
 export class LayoutActions {
   constructor(readonly store: Store, readonly host: PaneHost) {}
+  onChanged: () => void = () => {};
 
   snapshot(): Snapshot { return { panes: this.host.arrangement(), settings: structuredClone(settingsOf(this.store.state)), active: this.active() }; }
   /**
@@ -65,6 +66,7 @@ export class LayoutActions {
   }
   #setActive(a: Active | null): void {
     try { if (a) window.localStorage.setItem(ACTIVE_KEY, JSON.stringify(a)); else window.localStorage.removeItem(ACTIVE_KEY); } catch { /* storage unavailable */ }
+    this.onChanged();
   }
   /** The screen is this layout now: taken as it is drawn, a frame on, once the page has laid out what was asked for. */
   #remember(kind: Active['kind'], id: string): void {
@@ -128,6 +130,7 @@ export class LayoutActions {
     if (!next) return { ok: false, why: 'full' };
     if (!storeLayouts(next)) return { ok: false, why: 'storage' };
     this.#remember('saved', name);
+    this.onChanged();
     return { ok: true, replaced, name };
   }
   /** Keep what is on the screen under a name that is there: with the chart's settings where it had them. */
@@ -137,6 +140,7 @@ export class LayoutActions {
     const next = upsert(list, this.#capture(at.name, keepsSettings(at)));
     if (!next || !storeLayouts(next)) return false;
     this.#remember('saved', at.name);
+    this.onChanged();
     return true;
   }
   rename(from: string, to: string): 'ok' | 'name' | 'taken' | 'storage' {
@@ -146,6 +150,7 @@ export class LayoutActions {
     const wasActive = this.active()?.kind === 'saved' && sameName(this.active()!.id, from);
     if (!storeLayouts(list.map((l, i) => i === at ? { ...l, name } : l))) return 'storage';
     if (wasActive) this.#setActive({ ...this.active()!, id: name });
+    this.onChanged();
     return 'ok';
   }
   /** A copy of a layout under a name that is free: "Name copy", "Name copy 2". Or why there is none: the list is full, or the browser did not keep it. */
@@ -155,7 +160,9 @@ export class LayoutActions {
     const copy = copyName(at.name, shown => t('{name} copy', { name: shown }), candidate => list.some(l => sameName(l.name, candidate)));
     const made = copy ? upsert(list, { ...at, name: copy, savedAt: Date.now() }) : null;
     if (!copy || !made) return { ok: false, why: 'full' };
-    return storeLayouts(made) ? { ok: true, name: copy } : { ok: false, why: 'storage' };
+    if (!storeLayouts(made)) return { ok: false, why: 'storage' };
+    this.onChanged();
+    return { ok: true, name: copy };
   }
   /**
    * Called when the list of saved layouts changes from outside the panel that shows it (the toast's Undo of a delete): the Layouts panel that is open
@@ -168,12 +175,14 @@ export class LayoutActions {
     if (at < 0) return true;
     const gone = list[at]!;
     if (!storeLayouts(list.filter((_, i) => i !== at))) return false;
+    this.onChanged();
     toast(t('Deleted “{name}”.', { name: gone.name }), { action: { label: t('Undo'), run: () => {
       // Brought back only where it fits: into a full list, or beside a layout that took its name since, it would push another one out or be read as a duplicate.
       const now = loadLayouts();
       if (now.length >= MAX_LAYOUTS || now.some(l => sameName(l.name, gone.name))) { toast(t('“{name}” could not be brought back: its name is taken, or there are {n} layouts already.', { name: gone.name, n: MAX_LAYOUTS })); return; }
       if (!storeLayouts([...now.slice(0, at), gone, ...now.slice(at)])) { toast(t('This browser did not let the page keep it.')); return; }
       this.onListChanged?.();
+      this.onChanged();
     } } });
     return true;
   }

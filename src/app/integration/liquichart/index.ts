@@ -16,6 +16,7 @@ import { autoTheme, prefersDark, themeChange } from '../../store.ts';
 import { PALETTES, THEME_ORDER } from '../../theme.ts';
 import type { Positions } from '../../positions/positions.ts';
 import type { Store } from '../../store.ts';
+import { extendedOf, isExtendedCommand, navigationOf, layoutOf, drawingsOf, type ExtendedContext } from './extended.ts';
 import {
   LIQUICHART_BRIDGE_ORIGIN,
   LIQUICHART_BRIDGE_VERSION,
@@ -50,6 +51,10 @@ interface LiquiChartBridgePublic {
   dispatch(request: unknown): Promise<LiquiChartBridgeResponse>;
   attachPositions(positions: Positions | null): void;
   refreshTools(): void;
+  attachExtended(context: ExtendedContext): void;
+  refreshNavigation(): void;
+  refreshLayout(): void;
+  refreshDrawings(): void;
 }
 
 declare global {
@@ -161,7 +166,7 @@ const visualOf = (store: Store): LiquiChartBridgeVisualSettings => {
   };
 };
 
-const response = (request: LiquiChartBridgeRequest, origin: string, state?: LiquiChartBridgeState, error?: { code: string; message: string }, extra: { assets?: LiquiChartBridgeAsset[]; markets?: LiquiChartBridgeMarket[]; heatmap?: LiquiChartBridgeHeatmap; panels?: LiquiChartBridgePanel[]; panel?: LiquiChartBridgePanel; chartTools?: LiquiChartBridgeChartTool[]; chartTool?: LiquiChartBridgeChartTool; alerts?: LiquiChartBridgeAlert[]; alert?: LiquiChartBridgeAlert; waveStrength?: number; visual?: LiquiChartBridgeVisualSettings; reload?: boolean; selectionConfirmed?: boolean } = {}): LiquiChartBridgeResponse => ({
+const response = (request: LiquiChartBridgeRequest, origin: string, state?: LiquiChartBridgeState, error?: { code: string; message: string }, extra: { assets?: LiquiChartBridgeAsset[]; markets?: LiquiChartBridgeMarket[]; heatmap?: LiquiChartBridgeHeatmap; panels?: LiquiChartBridgePanel[]; panel?: LiquiChartBridgePanel; chartTools?: LiquiChartBridgeChartTool[]; chartTool?: LiquiChartBridgeChartTool; alerts?: LiquiChartBridgeAlert[]; alert?: LiquiChartBridgeAlert; waveStrength?: number; visual?: LiquiChartBridgeVisualSettings; navigation?: Record<string, unknown>; layout?: Record<string, unknown>; drawings?: Record<string, unknown>; reload?: boolean; selectionConfirmed?: boolean } = {}): LiquiChartBridgeResponse => ({
   protocol: PROTOCOL, version: LIQUICHART_BRIDGE_VERSION, origin, id: request.id, ok: !error, ...(state ? { state } : {}), ...(error ? { error } : {}), ...extra,
 });
 
@@ -184,19 +189,38 @@ function validRequest(value: unknown, origin: string): value is LiquiChartBridge
       request.command === 'get_alerts' || request.command === 'get_alert_state' || request.command === 'set_alert' || request.command === 'set_wave_strength' ||
       request.command === 'get_visual_settings' || request.command === 'set_scope' || request.command === 'set_chart_type' ||
       request.command === 'set_candle_color' || request.command === 'set_extreme_tags' || request.command === 'set_theme' ||
-      request.command === 'set_language' || request.command === 'set_time_zone' || request.command === 'set_units');
+      request.command === 'set_language' || request.command === 'set_time_zone' || request.command === 'set_units' ||
+      isExtendedCommand(request.command));
 }
 
 export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
   const origin = window.location.origin;
   let positions: Positions | null = null;
+  let extended: ExtendedContext | null = null;
+  const emitExtended = (event: 'navigation_changed' | 'layout_changed' | 'drawings_changed'): void => {
+    if (!extended) return;
+    window[HOST_KEY]?.emit({ protocol: PROTOCOL, version: LIQUICHART_BRIDGE_VERSION, origin, event,
+      ...(event === 'navigation_changed' ? { navigation: navigationOf(store, extended) } : {}),
+      ...(event === 'layout_changed' ? { layout: layoutOf(store, extended) } : {}),
+      ...(event === 'drawings_changed' ? { drawings: drawingsOf(store, extended) } : {}) });
+  };
   const dispatch = async (value: unknown): Promise<LiquiChartBridgeResponse> => {
     const candidate = (value && typeof value === 'object' ? value : {}) as Partial<LiquiChartBridgeRequest>;
     if (origin !== LIQUICHART_BRIDGE_ORIGIN) return invalid(candidate, origin, 'invalid_origin', 'The Mapper bridge only accepts its local origin.');
     if (!validRequest(value, origin)) return invalid(candidate, origin, 'invalid_request', 'Invalid bridge request or origin.');
     const request = value as LiquiChartBridgeRequest;
     try {
-      if (request.command === 'get_state') return response(request, origin, stateOf(store), undefined, { assets: await assetsOf(), markets: marketsOf(store), heatmap: heatmapOf(store), panels: panelsOf(store), chartTools: chartToolsOf(store, positions), alerts: alertsOf(store), waveStrength: store.state.waveStrength, visual: visualOf(store), selectionConfirmed: true });
+      if (request.command === 'get_state') return response(request, origin, stateOf(store), undefined, { assets: await assetsOf(), markets: marketsOf(store), heatmap: heatmapOf(store), panels: panelsOf(store), chartTools: chartToolsOf(store, positions), alerts: alertsOf(store), waveStrength: store.state.waveStrength, visual: visualOf(store), ...(extended ? { navigation: navigationOf(store, extended), layout: layoutOf(store, extended), drawings: drawingsOf(store, extended) } : {}), selectionConfirmed: true });
+      if (isExtendedCommand(request.command)) {
+        if (!extended) return response(request, origin, undefined, { code: 'unavailable', message: 'Mapper controls are not ready.' });
+        const result = extendedOf(store, extended, request.command, request.params ?? {});
+        if (!result.error) {
+          if (result.navigation) emitExtended('navigation_changed');
+          if (result.layout) emitExtended('layout_changed');
+          if (result.drawings) emitExtended('drawings_changed');
+        }
+        return response(request, origin, undefined, result.error, result);
+      }
       if (request.command === 'get_assets') return response(request, origin, undefined, undefined, { assets: await assetsOf() });
       if (request.command === 'get_markets') return response(request, origin, undefined, undefined, { markets: marketsOf(store) });
       if (request.command === 'get_heatmap') return response(request, origin, undefined, undefined, { heatmap: heatmapOf(store) });
@@ -389,6 +413,10 @@ export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
     dispatch,
     attachPositions(next) { positions = next; next?.prefs.subscribe(refreshTools); refreshTools(); },
     refreshTools,
+    attachExtended(context) { extended = context; emitExtended('navigation_changed'); emitExtended('layout_changed'); emitExtended('drawings_changed'); },
+    refreshNavigation() { emitExtended('navigation_changed'); },
+    refreshLayout() { emitExtended('layout_changed'); },
+    refreshDrawings() { emitExtended('drawings_changed'); },
   };
   window[BRIDGE_KEY] = bridge;
   const host = window[HOST_KEY];
@@ -397,6 +425,9 @@ export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
   let lastHeatmapKey = JSON.stringify(heatmapOf(store));
   let lastPanelsKey = JSON.stringify(panelsOf(store).map(panel => panel.active));
   store.subscribe((state, changed) => {
+    if (changed.has('replay')) emitExtended('navigation_changed');
+    if (changed.has('show') || changed.has('flowView')) emitExtended('layout_changed');
+    if (changed.has('draw') || changed.has('replay') || changed.has('range') || changed.has('rangeTool')) emitExtended('drawings_changed');
     if (changed.has('scope') || changed.has('chartType') || changed.has('show') || changed.has('candleColors') ||
       changed.has('extremeTags') || changed.has('theme') || changed.has('themePicked') || changed.has('timeZone') || changed.has('units')) {
       const visual = visualOf(store), key = JSON.stringify(visual);

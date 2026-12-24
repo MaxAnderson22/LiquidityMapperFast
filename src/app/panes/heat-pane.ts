@@ -1423,6 +1423,18 @@ export class HeatPane {
     this.#settleAfterZoom(); this.#rasteredKey = ''; this.onView(); this.invalidate();
   }
 
+  /** One keyboard-sized pan through the same view and follow rules as a pointer pan. */
+  panStep(direction: 'left' | 'right' | 'up' | 'down'): void {
+    const pw = this.plotW, ph = this.plotH;
+    if (!(pw > 0 && ph > 0)) return;
+    this.#stopFling();
+    const dx = direction === 'left' ? -pw * 0.15 : direction === 'right' ? pw * 0.15 : 0;
+    const dy = direction === 'up' ? -ph * 0.15 : direction === 'down' ? ph * 0.15 : 0;
+    this.view.pan(dx, dy, pw, ph);
+    this.#panDx += dx; this.#panDy += dy;
+    this.#settleAfterZoom(); this.#rasteredKey = ''; this.onView(); this.invalidate();
+  }
+
   #currentScaleViewKey(state: AppState, ids: readonly string[]): string {
     return scaleViewKey({ ids, plotW: this.plotW, plotH: this.plotH, smooth: state.heat.smooth !== 'off', coins: inCoins(), lit: state.heat.lit });
   }

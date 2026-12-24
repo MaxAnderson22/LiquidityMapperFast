@@ -102,6 +102,7 @@ export class Layout {
   canMaximize: () => boolean = () => true;
   /** A pane was maximized, or the column given back (null): the map's own button follows it (set by the page). */
   onMaximized: (id: string | null) => void = () => {};
+  onArrangement: () => void = () => {};
   /** The height of the time axis along the map's bottom (heat-pane.ts `TIME_H`): it stays in sight under a maximized pane, which has none. */
   mapAxisH = 22;
   /**
@@ -195,6 +196,7 @@ export class Layout {
     }
     write({ heights: { ...this.#saved.heights, ...heights }, order: this.#panes.map(p => p.id), dock: this.#plan });
     this.#saved = read();
+    this.onArrangement();
   }
 
   /** Pointer-drag helper: calls `move(totalDx, totalDy)` while a button is held on `handle`. */
@@ -458,6 +460,7 @@ export class Layout {
     this.#saved = read();
     this.#renderSides();
     this.#reattach();
+    this.onArrangement();
   }
 
   /** What a pane is called (its header's title), for what is said about it. */

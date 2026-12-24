@@ -669,6 +669,15 @@ async function main(): Promise<void> {
     settings: () => store.state.draw, setSettings: patch => store.set({ draw: { ...store.state.draw, ...patch } }),
     palette: () => paletteOf(store.state.theme), mark: () => store.state.mark.price, restingAt: price => heat.restingAt(price), replaying, redraw: () => heat.invalidate(),
   });
+  liquichartBridge.attachExtended({ heat, toolbar, replay: replayBar, arrange, layouts, draw, range });
+  const originalDrawChange = draw.onChange;
+  draw.onChange = () => { originalDrawChange(); liquichartBridge.refreshDrawings(); };
+  const originalViewChange = heat.onView;
+  heat.onView = () => { originalViewChange(); liquichartBridge.refreshNavigation(); };
+  const originalMaximized = arrange.onMaximized;
+  arrange.onMaximized = id => { originalMaximized(id); liquichartBridge.refreshLayout(); };
+  arrange.onArrangement = () => liquichartBridge.refreshLayout();
+  layouts.onChanged = () => liquichartBridge.refreshLayout();
   heat.root.append(drawBar.rail, drawBar.editor, drawBar.say, drawBar.phoneButton);
   heat.onDrawFrame = f => drawBar.place(f);
   toolbar.setDrawButton(drawBar.button);
