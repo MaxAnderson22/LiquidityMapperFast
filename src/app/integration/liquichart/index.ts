@@ -21,6 +21,8 @@ import {
   type LiquiChartPanelId,
   type LiquiChartBridgeChartTool,
   type LiquiChartChartToolId,
+  type LiquiChartBridgeAlert,
+  type LiquiChartAlertId,
   type LiquiChartBridgeRequest,
   type LiquiChartBridgeResponse,
   type LiquiChartBridgeState,
@@ -127,8 +129,19 @@ const chartToolOf = (store: Store, positions: Positions | null, id: LiquiChartCh
 };
 const chartToolsOf = (store: Store, positions: Positions | null): LiquiChartBridgeChartTool[] =>
   CHART_TOOLS.map(([id]) => chartToolOf(store, positions, id));
+const ALERTS: readonly (readonly [LiquiChartAlertId, string])[] = [
+  ['highlights', t('Highlights')], ['sounds', t('Sounds')], ['waves', t('Waves')],
+];
+const isAlert = (value: unknown): value is LiquiChartAlertId =>
+  typeof value === 'string' && ALERTS.some(([id]) => id === value);
+const alertOf = (store: Store, id: LiquiChartAlertId): LiquiChartBridgeAlert => ({
+  id, label: ALERTS.find(([key]) => key === id)![1], available: true,
+  active: id === 'highlights' ? store.state.highlight.on : id === 'sounds' ? store.state.sounds.on : store.state.material === 'glass',
+  ...(id === 'sounds' ? { status: !store.state.sounds.on ? 'off' as const : store.state.soundState === 'running' ? 'running' as const : 'locked' as const } : {}),
+});
+const alertsOf = (store: Store): LiquiChartBridgeAlert[] => ALERTS.map(([id]) => alertOf(store, id));
 
-const response = (request: LiquiChartBridgeRequest, origin: string, state?: LiquiChartBridgeState, error?: { code: string; message: string }, extra: { assets?: LiquiChartBridgeAsset[]; markets?: LiquiChartBridgeMarket[]; heatmap?: LiquiChartBridgeHeatmap; panels?: LiquiChartBridgePanel[]; panel?: LiquiChartBridgePanel; chartTools?: LiquiChartBridgeChartTool[]; chartTool?: LiquiChartBridgeChartTool; reload?: boolean; selectionConfirmed?: boolean } = {}): LiquiChartBridgeResponse => ({
+const response = (request: LiquiChartBridgeRequest, origin: string, state?: LiquiChartBridgeState, error?: { code: string; message: string }, extra: { assets?: LiquiChartBridgeAsset[]; markets?: LiquiChartBridgeMarket[]; heatmap?: LiquiChartBridgeHeatmap; panels?: LiquiChartBridgePanel[]; panel?: LiquiChartBridgePanel; chartTools?: LiquiChartBridgeChartTool[]; chartTool?: LiquiChartBridgeChartTool; alerts?: LiquiChartBridgeAlert[]; alert?: LiquiChartBridgeAlert; waveStrength?: number; reload?: boolean; selectionConfirmed?: boolean } = {}): LiquiChartBridgeResponse => ({
   protocol: PROTOCOL, version: LIQUICHART_BRIDGE_VERSION, origin, id: request.id, ok: !error, ...(state ? { state } : {}), ...(error ? { error } : {}), ...extra,
 });
 
@@ -147,7 +160,8 @@ function validRequest(value: unknown, origin: string): value is LiquiChartBridge
       request.command === 'set_heatmap_contrast' || request.command === 'set_heatmap_scale' || request.command === 'set_heatmap_lit' ||
       request.command === 'set_heatmap_auto' || request.command === 'set_heatmap_smooth' ||
       request.command === 'get_panels' || request.command === 'get_panel_state' || request.command === 'set_panel' ||
-      request.command === 'get_chart_tools' || request.command === 'get_chart_tool_state' || request.command === 'set_chart_tool');
+      request.command === 'get_chart_tools' || request.command === 'get_chart_tool_state' || request.command === 'set_chart_tool' ||
+      request.command === 'get_alerts' || request.command === 'get_alert_state' || request.command === 'set_alert' || request.command === 'set_wave_strength');
 }
 
 export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
@@ -159,12 +173,36 @@ export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
     if (!validRequest(value, origin)) return invalid(candidate, origin, 'invalid_request', 'Invalid bridge request or origin.');
     const request = value as LiquiChartBridgeRequest;
     try {
-      if (request.command === 'get_state') return response(request, origin, stateOf(store), undefined, { assets: await assetsOf(), markets: marketsOf(store), heatmap: heatmapOf(store), panels: panelsOf(store), chartTools: chartToolsOf(store, positions), selectionConfirmed: true });
+      if (request.command === 'get_state') return response(request, origin, stateOf(store), undefined, { assets: await assetsOf(), markets: marketsOf(store), heatmap: heatmapOf(store), panels: panelsOf(store), chartTools: chartToolsOf(store, positions), alerts: alertsOf(store), waveStrength: store.state.waveStrength, selectionConfirmed: true });
       if (request.command === 'get_assets') return response(request, origin, undefined, undefined, { assets: await assetsOf() });
       if (request.command === 'get_markets') return response(request, origin, undefined, undefined, { markets: marketsOf(store) });
       if (request.command === 'get_heatmap') return response(request, origin, undefined, undefined, { heatmap: heatmapOf(store) });
       if (request.command === 'get_panels') return response(request, origin, undefined, undefined, { panels: panelsOf(store) });
       if (request.command === 'get_chart_tools') return response(request, origin, undefined, undefined, { chartTools: chartToolsOf(store, positions) });
+      if (request.command === 'get_alerts') return response(request, origin, undefined, undefined, { alerts: alertsOf(store), waveStrength: store.state.waveStrength });
+      if (request.command === 'get_alert_state' || request.command === 'set_alert') {
+        const id = request.params?.alert;
+        if (!isAlert(id)) return response(request, origin, undefined, { code: 'invalid_alert', message: 'unknown alert' }, { alerts: alertsOf(store) });
+        const before = alertOf(store, id);
+        if (request.command === 'get_alert_state') return response(request, origin, undefined, undefined, { alert: before });
+        const active = request.params?.active;
+        if (typeof active !== 'boolean') return response(request, origin, undefined, { code: 'invalid_alert_state', message: 'active must be boolean' }, { alert: before });
+        if (before.active !== active) {
+          if (id === 'highlights') store.set(togglePatch(store.state, 'highlights'));
+          else if (id === 'sounds') store.set({ sounds: { ...store.state.sounds, on: active } });
+          else store.set({ material: active ? 'glass' : 'solid' });
+        }
+        const effective = alertOf(store, id);
+        if (effective.active !== active) return response(request, origin, undefined, { code: 'alert_not_confirmed', message: 'alert state was not confirmed' }, { alert: effective, alerts: alertsOf(store) });
+        return response(request, origin, undefined, undefined, { alert: effective, alerts: alertsOf(store), waveStrength: store.state.waveStrength });
+      }
+      if (request.command === 'set_wave_strength') {
+        const strength = request.params?.strength;
+        if (typeof strength !== 'number' || !Number.isInteger(strength) || strength < 0 || strength > 100 || strength % 5 !== 0)
+          return response(request, origin, undefined, { code: 'invalid_wave_strength', message: 'strength must be 0..100 in steps of 5' }, { waveStrength: store.state.waveStrength });
+        store.set({ waveStrength: strength });
+        return response(request, origin, undefined, store.state.waveStrength === strength ? undefined : { code: 'wave_strength_not_confirmed', message: 'wave strength was not confirmed' }, { waveStrength: store.state.waveStrength, alerts: alertsOf(store) });
+      }
       if (request.command === 'get_chart_tool_state' || request.command === 'set_chart_tool') {
         const id = request.params?.tool;
         if (!isChartTool(id)) return response(request, origin, undefined, { code: 'invalid_chart_tool', message: 'unknown chart tool' }, { chartTools: chartToolsOf(store, positions) });
@@ -244,6 +282,7 @@ export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
     }
   };
   let lastChartToolsKey = JSON.stringify(chartToolsOf(store, positions));
+  let lastAlertsKey = JSON.stringify([alertsOf(store), store.state.waveStrength]);
   const refreshTools = (): void => {
     const chartTools = chartToolsOf(store, positions);
     const key = JSON.stringify(chartTools);
@@ -264,6 +303,14 @@ export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
   let lastHeatmapKey = JSON.stringify(heatmapOf(store));
   let lastPanelsKey = JSON.stringify(panelsOf(store).map(panel => panel.active));
   store.subscribe((state, changed) => {
+    if (changed.has('highlight') || changed.has('sounds') || changed.has('soundState') || changed.has('material') || changed.has('waveStrength')) {
+      const alerts = alertsOf(store), waveStrength = state.waveStrength;
+      const key = JSON.stringify([alerts, waveStrength]);
+      if (key !== lastAlertsKey) {
+        lastAlertsKey = key;
+        window[HOST_KEY]?.emit({ protocol: PROTOCOL, version: LIQUICHART_BRIDGE_VERSION, origin, event: 'alerts_changed', alerts, waveStrength });
+      }
+    }
     if (changed.has('show') || changed.has('liquidations') || changed.has('liqLevels') || changed.has('absorption') || changed.has('tpo') || changed.has('keyLevels') || changed.has('vwap')) refreshTools();
     if (changed.has('show')) {
       const panels = panelsOf(store);
