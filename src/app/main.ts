@@ -192,7 +192,7 @@ async function main(): Promise<void> {
   // The person's own themes before the saved settings are read: a saved theme of their own must be one the page knows.
   registerCustomThemes(loadCustomThemes());
   const store = new Store(forCoin(initialState(), choice.coin, choice.from));
-  installLiquiChartBridge(store);
+  const liquichartBridge = installLiquiChartBridge(store);
   useMarkets(() => store.state.markets);
   setTimeZone(store.state.timeZone);
   setUnits(store.state.units);
@@ -261,6 +261,7 @@ async function main(): Promise<void> {
     new PositionsPrefs(),
     new PositionsSource({ pass: now => { const pass = plus().pass(now); return pass !== null && levelOf(pass) >= PLUS_ENT ? pass : null; }, urls: () => positionsUrls(liqLevelsUrl()), refused: pass => { plus().refused(pass); } }),
   ) : null;
+  liquichartBridge.attachPositions(positions);
   // Shared group-flows reader for "Unusual for this group" and Range "Who closed?" (Plus, BTC only, asked only when open).
   const groupFlows = positions ? new GroupFlows(linkedWebFetch, now => { const pass = plus().pass(now); return pass !== null && levelOf(pass) >= PLUS_ENT ? pass : null; }, liqLevelsUrl) : null;
   // Shared live-flows reader for Market orders by group in the positions pane (Plus, BTC only, asked only when that view is shown).
@@ -388,7 +389,7 @@ async function main(): Promise<void> {
     liveFlows?.subscribe(() => { pane.invalidate(); });
     positions.listen(() => { heat.invalidate(); });
     positions.prefs.subscribe(() => { layout(); heat.invalidate(); pane.invalidate(); });
-    plus().subscribe(() => { groupFlows?.accessChanged(); liveFlows?.accessChanged(); positionsToggle?.sync(); heat.invalidate(); pane.invalidate(); });
+    plus().subscribe(() => { groupFlows?.accessChanged(); liveFlows?.accessChanged(); positionsToggle?.sync(); liquichartBridge.refreshTools(); heat.invalidate(); pane.invalidate(); });
     onLayoutMode(() => { positionsToggle?.sync(); });
   }
   /**

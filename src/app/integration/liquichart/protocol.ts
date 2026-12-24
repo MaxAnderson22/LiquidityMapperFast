@@ -6,9 +6,12 @@ export type LiquiChartTimeframe = typeof LIQUICHART_TIMEFRAMES[number];
 
 export type LiquiChartBridgeCommand = 'get_state' | 'get_assets' | 'get_markets' | 'set_coin' | 'set_market' | 'set_timeframe' |
   'get_heatmap' | 'set_heatmap_source' | 'set_heatmap_style' | 'set_heatmap_contrast' | 'set_heatmap_scale' |
-  'set_heatmap_lit' | 'set_heatmap_auto' | 'set_heatmap_smooth' | 'get_panels' | 'get_panel_state' | 'set_panel';
+  'set_heatmap_lit' | 'set_heatmap_auto' | 'set_heatmap_smooth' | 'get_panels' | 'get_panel_state' | 'set_panel' |
+  'get_chart_tools' | 'get_chart_tool_state' | 'set_chart_tool';
 export type LiquiChartPanelId = 'cvd' | 'book' | 'profile' | 'depth' | 'oi' | 'sizes' | 'ls' | 'stats' | 'volume' | 'delta' | 'lt' | 'funding';
 export interface LiquiChartBridgePanel { id: LiquiChartPanelId; label: string; active: boolean }
+export type LiquiChartChartToolId = 'footprint' | 'trades' | 'liquidations' | 'liqLevels' | 'positions' | 'absorption' | 'traded' | 'tpo' | 'keyLevels' | 'vwap' | 'scripts';
+export interface LiquiChartBridgeChartTool { id: LiquiChartChartToolId; label: string; available: boolean; active: boolean; reason?: 'service_unavailable' | 'not_offered' | 'plus_required' | 'btc_only' }
 
 export interface LiquiChartBridgeRequest {
   protocol: 'liquichart.bridge';
@@ -16,7 +19,7 @@ export interface LiquiChartBridgeRequest {
   origin: string;
   id: string;
   command: LiquiChartBridgeCommand;
-  params?: { coin?: unknown; market?: unknown; timeframe?: unknown; source?: unknown; style?: unknown; contrast?: unknown; scale?: unknown; lit?: unknown; auto?: unknown; smooth?: unknown; panel?: unknown; active?: unknown };
+  params?: { coin?: unknown; market?: unknown; timeframe?: unknown; source?: unknown; style?: unknown; contrast?: unknown; scale?: unknown; lit?: unknown; auto?: unknown; smooth?: unknown; panel?: unknown; tool?: unknown; active?: unknown };
 }
 
 export interface LiquiChartBridgeAsset { coin: string; volumeUsd: number; price: number }
@@ -52,6 +55,8 @@ export interface LiquiChartBridgeResponse {
   heatmap?: LiquiChartBridgeHeatmap;
   panels?: LiquiChartBridgePanel[];
   panel?: LiquiChartBridgePanel;
+  chartTools?: LiquiChartBridgeChartTool[];
+  chartTool?: LiquiChartBridgeChartTool;
   reload?: boolean;
   selectionConfirmed?: boolean;
   error?: { code: string; message: string };
@@ -61,9 +66,10 @@ export interface LiquiChartBridgeEvent {
   protocol: 'liquichart.bridge';
   version: typeof LIQUICHART_BRIDGE_VERSION;
   origin: string;
-  event: 'ready' | 'state_changed' | 'heatmap_changed' | 'panels_changed';
+  event: 'ready' | 'state_changed' | 'heatmap_changed' | 'panels_changed' | 'chart_tools_changed';
   state?: LiquiChartBridgeState;
   markets?: LiquiChartBridgeMarket[];
   heatmap?: LiquiChartBridgeHeatmap;
   panels?: LiquiChartBridgePanel[];
+  chartTools?: LiquiChartBridgeChartTool[];
 }
