@@ -326,6 +326,7 @@ async function main(): Promise<void> {
   const scriptRows = (s: typeof store.state): boolean => s.show.script && script.hasRows;
   const ladder = new LadderPane(side, store, kernels, hub);
   const cvd = new CvdPane(flowCol, store, hub, heat.view);
+  liquichartBridge.attachPanelSettings({ cvd, ladder });
   // The phone's Candle view: a tab of its own that fills the area (panes/candle-pane.ts); it counts the markets the map's footprint counts.
   const candle = new CandlePane(main, store, hub, kernels, s => heat.footprintMarkets(s));
   // The phone's Liq tab: the liquidation ladder, next to the Book (panes/liq-pane.ts).
@@ -722,7 +723,7 @@ async function main(): Promise<void> {
   cvd.phoneView = () => isPhone() ? (dock.tab === 'candle' ? 'trades' : store.state.phoneFlow) : null;
   // The stylesheet shows the Tape tab's list or chart by `main[data-tape]`; the top bar's switch shows on that tab alone.
   const syncTapeTab = (): void => { main.dataset.tape = store.state.phoneTape; toolbar.setTapeView(isPhone() && dock.tab === 'candle' ? store.state.phoneTape : null); };
-  dock.onChange = () => { candle.setShown(candleShown()); showLiq(); coverPanes(); cvd.viewChanged(); hub.setTape(tapeWanted()); syncTapeTab(); };
+  dock.onChange = () => { candle.setShown(candleShown()); showLiq(); coverPanes(); cvd.viewChanged(); liquichartBridge.refreshPanelSettings(); hub.setTape(tapeWanted()); syncTapeTab(); };
   syncTapeTab();
   hub.setTape(tapeWanted());
   hub.onTape = () => { heat.tapeArrived(); candle.tapeArrived(); glass.tapeArrived(); ladder.tapeArrived(); cvd.trades.tapeArrived(); };

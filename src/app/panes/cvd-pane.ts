@@ -385,6 +385,8 @@ export class CvdPane {
     if (key !== this.#rankingKey) { this.#rankingKey = key; this.refresh(); return; }
     this.#syncControls(); this.invalidate(); if (this.#flowOn()) this.#strip.refresh();
   }
+  /** Refresh an open settings panel after a bridge change. */
+  refreshSettingsPanel(): void { this.#panel?.render((_tools, body) => this.#buildSettings(body)); }
   /** Trades that printed just now, for the blink of the dot rows. */
   flash(prints: readonly Print[]): void { this.#strip.flash(prints); }
   dispose(): void { window.clearInterval(this.#timer); window.clearTimeout(this.#flashTimer); this.#stopFling(); for (const off of this.#off) off(); this.#off = []; this.#strip.dispose(); this.#fit?.disconnect(); }

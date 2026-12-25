@@ -15,7 +15,8 @@ export type LiquiChartBridgeCommand = 'get_state' | 'get_assets' | 'get_markets'
   'get_layout' | 'layout_maximize' | 'layout_flow_tab' | 'layout_order' | 'layout_height' | 'layout_dock' | 'layout_width' |
   'layout_apply_preset' | 'layout_apply_saved' | 'layout_save' | 'layout_update' | 'layout_rename' | 'layout_duplicate' | 'layout_remove' |
   'get_drawings' | 'draw_arm' | 'draw_cancel' | 'draw_find' | 'draw_duplicate' | 'draw_remove' | 'draw_lock' | 'draw_hide' | 'draw_text' | 'draw_color' | 'draw_width' | 'draw_dashed' |
-  'draw_magnet' | 'draw_undo' | 'draw_redo' | 'draw_inspect' | 'range_arm' | 'range_stop';
+  'draw_magnet' | 'draw_undo' | 'draw_redo' | 'draw_inspect' | 'range_arm' | 'range_stop' |
+  'get_panel_settings' | 'set_flow_setting' | 'set_book_setting' | 'set_depth_setting';
 export type LiquiChartPanelId = 'cvd' | 'book' | 'profile' | 'depth' | 'oi' | 'sizes' | 'ls' | 'stats' | 'volume' | 'delta' | 'lt' | 'funding';
 export interface LiquiChartBridgePanel { id: LiquiChartPanelId; label: string; active: boolean }
 export type LiquiChartChartToolId = 'footprint' | 'trades' | 'liquidations' | 'liqLevels' | 'positions' | 'absorption' | 'traded' | 'tpo' | 'keyLevels' | 'vwap' | 'scripts';
@@ -43,7 +44,7 @@ export interface LiquiChartBridgeRequest {
   origin: string;
   id: string;
   command: LiquiChartBridgeCommand;
-  params?: { coin?: unknown; market?: unknown; timeframe?: unknown; source?: unknown; style?: unknown; contrast?: unknown; scale?: unknown; lit?: unknown; auto?: unknown; smooth?: unknown; panel?: unknown; tool?: unknown; alert?: unknown; active?: unknown; strength?: unknown; scope?: unknown; chartType?: unknown; direction?: unknown; part?: unknown; color?: unknown; extremeTags?: unknown; theme?: unknown; language?: unknown; timeZone?: unknown; units?: unknown; pane?: unknown; view?: unknown; height?: unknown; width?: unknown; side?: unknown; id?: unknown; name?: unknown; newName?: unknown; withSettings?: unknown; playing?: unknown; speed?: unknown; magnet?: unknown; text?: unknown; dashed?: unknown };
+  params?: { coin?: unknown; market?: unknown; timeframe?: unknown; source?: unknown; style?: unknown; contrast?: unknown; scale?: unknown; lit?: unknown; auto?: unknown; smooth?: unknown; panel?: unknown; tool?: unknown; alert?: unknown; active?: unknown; strength?: unknown; scope?: unknown; chartType?: unknown; direction?: unknown; part?: unknown; color?: unknown; extremeTags?: unknown; theme?: unknown; language?: unknown; timeZone?: unknown; units?: unknown; pane?: unknown; view?: unknown; height?: unknown; width?: unknown; side?: unknown; id?: unknown; name?: unknown; newName?: unknown; withSettings?: unknown; playing?: unknown; speed?: unknown; magnet?: unknown; text?: unknown; dashed?: unknown; field?: unknown; value?: unknown };
 }
 
 export interface LiquiChartBridgeAsset { coin: string; volumeUsd: number; price: number }
@@ -90,6 +91,7 @@ export interface LiquiChartBridgeResponse {
   navigation?: Record<string, unknown>;
   layout?: Record<string, unknown>;
   drawings?: Record<string, unknown>;
+  panelSettings?: import('./panel-settings.ts').PanelSettingsState;
   error?: { code: string; message: string };
 }
 
@@ -97,7 +99,7 @@ export interface LiquiChartBridgeEvent {
   protocol: 'liquichart.bridge';
   version: typeof LIQUICHART_BRIDGE_VERSION;
   origin: string;
-  event: 'ready' | 'state_changed' | 'heatmap_changed' | 'panels_changed' | 'chart_tools_changed' | 'alerts_changed' | 'visual_changed' | 'navigation_changed' | 'layout_changed' | 'drawings_changed';
+  event: 'ready' | 'state_changed' | 'heatmap_changed' | 'panels_changed' | 'chart_tools_changed' | 'alerts_changed' | 'visual_changed' | 'navigation_changed' | 'layout_changed' | 'drawings_changed' | 'panel_settings_changed';
   state?: LiquiChartBridgeState;
   markets?: LiquiChartBridgeMarket[];
   heatmap?: LiquiChartBridgeHeatmap;
@@ -109,4 +111,5 @@ export interface LiquiChartBridgeEvent {
   navigation?: Record<string, unknown>;
   layout?: Record<string, unknown>;
   drawings?: Record<string, unknown>;
+  panelSettings?: import('./panel-settings.ts').PanelSettingsState;
 }

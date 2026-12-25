@@ -431,6 +431,8 @@ export class LadderPane {
   #cueShown(): boolean { return !document.hidden && !this.#suspended && !this.root.hidden && this.#w >= MIN_BOOK_W && !replaying(); }
   /** The cue settings changed (or another coin's book begins): the layer takes the look, and the book is drawn with or without the gutter and the strips. */
   cuesChanged(): void { this.#cues.setLook(this.store.state.ladderCues.look); this.#cues.setSense(this.store.state.ladderCues.sense); this.invalidate(); }
+  /** Refresh an open Cues panel after a bridge change. */
+  refreshCuesPanel(): void { this.#cuesPanel?.render((_tools, body) => this.#buildCues(body)); }
   /**
    * The book was away: the socket closed or opened again, or the pane was switched off. What was seen before is not compared with what comes
    * after (a reconnect is a new book, not a burst of changes, and a pane switched on again is not shown what happened while it was off).
@@ -472,6 +474,15 @@ export class LadderPane {
   markMoved(): void { const state = this.store.state; if (state.pullStack && !replaying()) this.#pull.noteMark(state.mark.price); }
   /** The saved grouping when it is one of this coin's steps (it may have been chosen on another coin), else Auto. */
   #grouping(saved: AppState['grouping']): AppState['grouping'] { return saved !== 'auto' && this.#groups.includes(saved) ? saved : 'auto'; }
+  /** The same Group choices and reset used by the header select. */
+  groupingOptions(): readonly number[] { return this.#groups; }
+  effectiveGrouping(): AppState['grouping'] { return this.#grouping(this.store.state.grouping); }
+  chooseGrouping(value: AppState['grouping']): boolean {
+    if (value !== 'auto' && !this.#groups.includes(value)) return false;
+    this.#stopWheel(); this.#zoom = { step: 0, rowH: ROW_H, auto: false };
+    this.store.set({ grouping: value }); this.invalidate();
+    return this.effectiveGrouping() === value;
+  }
 
   #selects: { select: HTMLSelectElement; get: () => string }[] = [];
   #select(label: string, options: [string, string][], get: () => string, set: (v: string) => void): HTMLLabelElement {
@@ -489,7 +500,7 @@ export class LadderPane {
     this.#booksButton.onclick = () => { this.#panel = togglePanel(this.#booksButton, { title: t('Order books'), width: 340, align: 'right', onClose: () => { this.#panel = null; } }, (tools, body) => this.#buildBooks(tools, body)); };
     const recenter = document.createElement('button'); recenter.className = 'recenter-btn head-key'; recenter.dataset.fit = 'key'; recenter.textContent = t('Recenter'); recenter.onclick = () => this.recenter();
     setTip(recenter, t('Recenter'));
-    const group = this.#select(t('Group'), [['auto', t('Auto')], ...this.#groups.map(g => [String(g), stepText(g)] as [string, string])], () => String(this.#grouping(s().grouping)), v => { this.#stopWheel(); this.#zoom = { step: 0, rowH: ROW_H, auto: false }; this.store.set({ grouping: v === 'auto' ? 'auto' : Number(v) }); this.invalidate(); });
+    const group = this.#select(t('Group'), [['auto', t('Auto')], ...this.#groups.map(g => [String(g), stepText(g)] as [string, string])], () => String(this.#grouping(s().grouping)), v => { this.chooseGrouping(v === 'auto' ? 'auto' : Number(v)); });
     setTip(group, t('Price step per row. Scroll over the book, or drag its price column up and down, to zoom; drag the book to move it; double-click to reset.'));
     this.#autoOption = group.querySelector('option[value="auto"]');
     const pull = this.#select(t('Pull/stack'), [['0', t('off')], ...[15, 60, 300].map(s => [String(s), windowText(s)] as [string, string])], () => String(s().pullStack), v => this.store.set({ pullStack: readPullWindow(Number(v)) }));
