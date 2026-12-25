@@ -18,6 +18,8 @@ import type { Positions } from '../../positions/positions.ts';
 import type { Store } from '../../store.ts';
 import { extendedOf, isExtendedCommand, navigationOf, layoutOf, drawingsOf, type ExtendedContext } from './extended.ts';
 import { isPanelSettingCommand, panelSettingsOf, setPanelSetting, type PanelSettingsContext, type PanelSettingsState } from './panel-settings.ts';
+import { isScriptCommand, ScriptsBridge } from './scripts.ts';
+import type { ScriptPane } from '../../panes/script-pane.ts';
 import type { Sounds } from '../../sound/sounds.ts';
 import type { Alerts } from '../../sound/alerts.ts';
 import type { AlertKind } from '../../sound/rules.ts';
@@ -62,6 +64,8 @@ interface LiquiChartBridgePublic {
   attachPanelSettings(context: PanelSettingsContext): void;
   refreshPanelSettings(): void;
   attachSoundTests(sounds: Sounds, alerts: Alerts): void;
+  attachScripts(pane: ScriptPane): void;
+  refreshScripts(): void;
 }
 
 declare global {
@@ -173,7 +177,7 @@ const visualOf = (store: Store): LiquiChartBridgeVisualSettings => {
   };
 };
 
-const response = (request: LiquiChartBridgeRequest, origin: string, state?: LiquiChartBridgeState, error?: { code: string; message: string }, extra: { assets?: LiquiChartBridgeAsset[]; markets?: LiquiChartBridgeMarket[]; heatmap?: LiquiChartBridgeHeatmap; panels?: LiquiChartBridgePanel[]; panel?: LiquiChartBridgePanel; chartTools?: LiquiChartBridgeChartTool[]; chartTool?: LiquiChartBridgeChartTool; alerts?: LiquiChartBridgeAlert[]; alert?: LiquiChartBridgeAlert; waveStrength?: number; visual?: LiquiChartBridgeVisualSettings; navigation?: Record<string, unknown>; layout?: Record<string, unknown>; drawings?: Record<string, unknown>; panelSettings?: PanelSettingsState; soundTest?: { kind: string; id: string; side: string; accepted: true }; reload?: boolean; selectionConfirmed?: boolean } = {}): LiquiChartBridgeResponse => ({
+const response = (request: LiquiChartBridgeRequest, origin: string, state?: LiquiChartBridgeState, error?: { code: string; message: string }, extra: { assets?: LiquiChartBridgeAsset[]; markets?: LiquiChartBridgeMarket[]; heatmap?: LiquiChartBridgeHeatmap; panels?: LiquiChartBridgePanel[]; panel?: LiquiChartBridgePanel; chartTools?: LiquiChartBridgeChartTool[]; chartTool?: LiquiChartBridgeChartTool; alerts?: LiquiChartBridgeAlert[]; alert?: LiquiChartBridgeAlert; waveStrength?: number; visual?: LiquiChartBridgeVisualSettings; navigation?: Record<string, unknown>; layout?: Record<string, unknown>; drawings?: Record<string, unknown>; panelSettings?: PanelSettingsState; soundTest?: { kind: string; id: string; side: string; accepted: true }; scripts?: Record<string, unknown>; scriptResult?: Record<string, unknown>; scriptFile?: string; reload?: boolean; selectionConfirmed?: boolean } = {}): LiquiChartBridgeResponse => ({
   protocol: PROTOCOL, version: LIQUICHART_BRIDGE_VERSION, origin, id: request.id, ok: !error, ...(state ? { state } : {}), ...(error ? { error } : {}), ...extra,
 });
 
@@ -197,7 +201,7 @@ function validRequest(value: unknown, origin: string): value is LiquiChartBridge
       request.command === 'get_visual_settings' || request.command === 'set_scope' || request.command === 'set_chart_type' ||
       request.command === 'set_candle_color' || request.command === 'set_extreme_tags' || request.command === 'set_theme' ||
       request.command === 'set_language' || request.command === 'set_time_zone' || request.command === 'set_units' ||
-      request.command === 'test_alert_sound' || isExtendedCommand(request.command) || isPanelSettingCommand(request.command));
+      request.command === 'test_alert_sound' || isExtendedCommand(request.command) || isPanelSettingCommand(request.command) || isScriptCommand(request.command));
 }
 
 export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
@@ -206,6 +210,12 @@ export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
   let extended: ExtendedContext | null = null;
   let panelContext: PanelSettingsContext | null = null;
   let soundTests: { sounds: Sounds; alerts: Alerts } | null = null;
+  let scripts: ScriptsBridge | null = null;
+  const emitScripts = (): void => {
+    if (!scripts) return;
+    window[HOST_KEY]?.emit({ protocol: PROTOCOL, version: LIQUICHART_BRIDGE_VERSION, origin,
+      event: 'scripts_changed', scripts: scripts.state() });
+  };
   const emitPanelSettings = (): void => {
     if (!panelContext) return;
     window[HOST_KEY]?.emit({ protocol: PROTOCOL, version: LIQUICHART_BRIDGE_VERSION, origin,
@@ -224,7 +234,12 @@ export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
     if (!validRequest(value, origin)) return invalid(candidate, origin, 'invalid_request', 'Invalid bridge request or origin.');
     const request = value as LiquiChartBridgeRequest;
     try {
-      if (request.command === 'get_state') return response(request, origin, stateOf(store), undefined, { assets: await assetsOf(), markets: marketsOf(store), heatmap: heatmapOf(store), panels: panelsOf(store), chartTools: chartToolsOf(store, positions), alerts: alertsOf(store), waveStrength: store.state.waveStrength, visual: visualOf(store), ...(extended ? { navigation: navigationOf(store, extended), layout: layoutOf(store, extended), drawings: drawingsOf(store, extended) } : {}), ...(panelContext ? { panelSettings: panelSettingsOf(store, panelContext) } : {}), selectionConfirmed: true });
+      if (request.command === 'get_state') return response(request, origin, stateOf(store), undefined, { assets: await assetsOf(), markets: marketsOf(store), heatmap: heatmapOf(store), panels: panelsOf(store), chartTools: chartToolsOf(store, positions), alerts: alertsOf(store), waveStrength: store.state.waveStrength, visual: visualOf(store), ...(extended ? { navigation: navigationOf(store, extended), layout: layoutOf(store, extended), drawings: drawingsOf(store, extended) } : {}), ...(panelContext ? { panelSettings: panelSettingsOf(store, panelContext) } : {}), ...(scripts ? { scripts: scripts.state() } : {}), selectionConfirmed: true });
+      if (isScriptCommand(request.command)) {
+        if (!scripts) return response(request, origin, undefined, { code: 'unavailable', message: 'Scripts are not ready.' });
+        const result = await scripts.run(request.command, request.params ?? {});
+        return response(request, origin, undefined, result.error, result);
+      }
       if (isPanelSettingCommand(request.command)) {
         if (!panelContext) return response(request, origin, undefined, { code: 'unavailable', message: 'Mapper panels are not ready.' });
         const result = request.command === 'get_panel_settings' ? { panelSettings: panelSettingsOf(store, panelContext) } :
@@ -455,6 +470,8 @@ export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
     attachPanelSettings(context) { panelContext = context; emitPanelSettings(); },
     refreshPanelSettings: emitPanelSettings,
     attachSoundTests(sounds, alerts) { soundTests = { sounds, alerts }; },
+    attachScripts(pane) { scripts = new ScriptsBridge(store, pane, emitScripts); emitScripts(); },
+    refreshScripts: emitScripts,
   };
   window[BRIDGE_KEY] = bridge;
   const host = window[HOST_KEY];
@@ -463,6 +480,7 @@ export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
   let lastHeatmapKey = JSON.stringify(heatmapOf(store));
   let lastPanelsKey = JSON.stringify(panelsOf(store).map(panel => panel.active));
   store.subscribe((state, changed) => {
+    if (changed.has('show') || changed.has('scriptBars') || changed.has('marketId') || changed.has('timeframe')) emitScripts();
     if (changed.has('cvd') || changed.has('flowView') || changed.has('phoneFlow') || changed.has('phoneTape') || changed.has('show') ||
       changed.has('grouping') || changed.has('ladderMode') || changed.has('ladderShow') || changed.has('ladderCurves') || changed.has('pullStack') ||
       changed.has('ladderCues') || changed.has('depthBands') || changed.has('liqBands') || changed.has('depthSource') || changed.has('depthCopies') ||

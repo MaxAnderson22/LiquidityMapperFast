@@ -110,7 +110,7 @@ export function buildScriptsPanel(host: ScriptsHost, body: HTMLElement, redraw: 
     const about = aboutScript(r), ask = about ? aboutToggle(ui, redraw, `list:${r.id}`, about) : null;
     const row = el('div', { class: 'layout-row script-row' },
       el('label', { class: 'script-on' }, box),
-      button(r.name, () => { ui.editing = r.id; ui.draft = { name: r.name, source: r.source, options: { ...r.options }, place: r.place }; ui.message = null; redraw(); }, t('Open this script to change it')),
+      button(r.name, () => { ui.editing = r.id; ui.draft = { name: r.name, source: r.source, options: { ...r.options }, place: r.place }; ui.message = null; ui.saveOff = false; redraw(); }, t('Open this script to change it')),
       ...(ask ? [ask.button] : []), status, up, remove);
     // Pointed at (or one of its buttons given the keyboard), the row shows its script on the map behind the panel (ScriptPane `preview`).
     row.dataset.preview = `rec:${r.id}`;
@@ -135,7 +135,7 @@ export function buildScriptsPanel(host: ScriptsHost, body: HTMLElement, redraw: 
     body.append(row);
     if (ask.box) body.append(ask.box);
   }
-  const create = button(t('New script'), () => { ui.editing = NEW_SCRIPT; ui.draft = { name: '', source: '', options: {}, place: 'pane' }; ui.message = null; redraw(); }, t('Write a script, or paste one (an indicator file or a workspace works too)'));
+  const create = button(t('New script'), () => { ui.editing = NEW_SCRIPT; ui.draft = { name: '', source: '', options: {}, place: 'pane' }; ui.message = null; ui.saveOff = false; redraw(); }, t('Write a script, or paste one (an indicator file or a workspace works too)'));
   create.disabled = full;
   body.append(el('div', { class: 'layout-tools' }, create));
   if (full) body.append(note(t('At most {n} scripts: delete one first.', { n: MAX_SCRIPTS })));
@@ -181,24 +181,24 @@ function buildEditor(host: ScriptsHost, body: HTMLElement, redraw: () => void, u
   const draft = ui.draft ??= { name: '', source: '', options: {}, place: 'pane' };
   const existing = host.records.find(r => r.id === ui.editing) ?? null;
   const name = el('input', { type: 'text', class: 'layout-name', maxLength: 40, placeholder: t('Name'), ariaLabel: t('Name'), value: draft.name });
-  name.oninput = () => { draft.name = name.value; };
+  name.oninput = () => { draft.name = name.value; host.editorChanged?.(); };
   const source = el('textarea', { class: 'script-source', spellcheck: false, rows: 16, ariaLabel: t('Script'), placeholder: t('line(cum(vbuy - vsell), title=CVD)'), value: draft.source });
   source.maxLength = MAX_SOURCE_CHARS;
   source.wrap = 'off';
   // In a window sized by its corners the text takes the room left (`.panel.sized`).
   source.dataset.fill = '';
-  source.oninput = () => { draft.source = source.value; };
+  source.oninput = () => { draft.source = source.value; host.editorChanged?.(); };
   // A tab key writes two spaces rather than leaving the box.
   source.onkeydown = e => {
     if (e.key !== 'Tab' || e.shiftKey) return;
     e.preventDefault();
     const s = source.selectionStart, end = source.selectionEnd;
-    source.setRangeText('  ', s, end, 'end'); draft.source = source.value;
+    source.setRangeText('  ', s, end, 'end'); draft.source = source.value; host.editorChanged?.();
   };
   const place = el('select', { ariaLabel: t('Where') });
   place.append(new Option(t('In its own row'), 'pane'), new Option(t('On the map'), 'map'));
   place.value = draft.place;
-  place.onchange = () => { draft.place = place.value === 'map' ? 'map' : 'pane'; };
+  place.onchange = () => { draft.place = place.value === 'map' ? 'map' : 'pane'; host.editorChanged?.(); };
   const where = el('label', { class: 'row script-option', tip: t('A row of its own in this pane, or on the map: the plots on the price scale (the default) at their prices, the others each on a scale of their own.') }, el('span', { textContent: t('Draw') }), place);
   body.append(el('div', { class: 'layout-save' }, name), where, source);
   const messageClass = (error: boolean): string => error ? 'panel-note layout-message error' : 'panel-note layout-message';
@@ -243,21 +243,22 @@ function buildEditor(host: ScriptsHost, body: HTMLElement, redraw: () => void, u
         if (kept !== undefined) { select.append(new Option(choiceLabel(kept, mixed), 'kept')); select.value = 'kept'; }
         else select.value = String(Math.max(0, at));
         select.onchange = () => {
-          if (select.value === 'kept') { if (kept !== undefined) draft.options[o.name] = kept; return; }
+          if (select.value === 'kept') { if (kept !== undefined) draft.options[o.name] = kept; host.editorChanged?.(); return; }
           const k = Number(select.value); if (Number.isInteger(k) && choices[k] !== undefined) draft.options[o.name] = choices[k]!;
+          host.editorChanged?.();
         };
         input = select;
-      } else if (o.type === 'boolean') { const box = el('input', { type: 'checkbox', checked: current === true || current === 1 }); box.onchange = () => { draft.options[o.name] = box.checked; }; input = box; }
+      } else if (o.type === 'boolean') { const box = el('input', { type: 'checkbox', checked: current === true || current === 1 }); box.onchange = () => { draft.options[o.name] = box.checked; host.editorChanged?.(); }; input = box; }
       else if (o.type === 'number' || o.type === 'range') {
         input = el('input', { type: 'number', value: typeof current === 'number' ? String(current) : '', step: o.step !== undefined ? String(o.step) : 'any' });
-        input.oninput = () => { const v = Number(input.value); if (input.value.trim() === '') delete draft.options[o.name]; else if (Number.isFinite(v)) draft.options[o.name] = v; };
-      } else { input = el('input', { type: 'text', value: typeof current === 'string' ? current : current === null || current === undefined ? '' : JSON.stringify(current) }); input.oninput = () => { const v = input.value.trim(); draft.options[o.name] = o.type === 'text' && !o.declared && v !== '' && Number.isFinite(Number(v)) ? Number(v) : input.value; }; }
+        input.oninput = () => { const v = Number(input.value); if (input.value.trim() === '') delete draft.options[o.name]; else if (Number.isFinite(v)) draft.options[o.name] = v; host.editorChanged?.(); };
+      } else { input = el('input', { type: 'text', value: typeof current === 'string' ? current : current === null || current === undefined ? '' : JSON.stringify(current) }); input.oninput = () => { const v = input.value.trim(); draft.options[o.name] = o.type === 'text' && !o.declared && v !== '' && Number.isFinite(Number(v)) ? Number(v) : input.value; host.editorChanged?.(); }; }
       input.ariaLabel = o.label;
       body.append(el('label', { class: 'row script-option' }, el('span', { textContent: o.label }), input));
     }
   }
 
-  const close = (): void => { ui.editing = null; ui.draft = null; redraw(); };
+  const close = (): void => { ui.editing = null; ui.draft = null; ui.saveOff = false; redraw(); };
   const save = (): void => {
     const text = draft.source;
     // A pasted indicator file or workspace becomes the scripts it holds.
@@ -278,12 +279,13 @@ function buildEditor(host: ScriptsHost, body: HTMLElement, redraw: () => void, u
     for (const o of optionRows(a, options)) if (!(o.name in options) && o.value !== '') options[o.name] = o.value;
     // What the script is now (it may have been switched off from its row or the map's legend while its editor was open), not when it opened.
     const now = existing ? host.records.find(r => r.id === existing.id) ?? existing : null;
-    const record: ScriptRecord = { id: now?.id ?? newId(n), name: n, source: text.replace(/\r\n?/g, '\n'), options, on: now?.on ?? true, api: now?.api ?? SCRIPT_API, height: now?.height ?? ROW_DEFAULT, place: draft.place };
+    const record: ScriptRecord = { id: now?.id ?? newId(n), name: n, source: text.replace(/\r\n?/g, '\n'), options, on: ui.saveOff ? false : now?.on ?? true, api: now?.api ?? SCRIPT_API, height: now?.height ?? ROW_DEFAULT, place: draft.place };
     const list = existing ? host.records.map(r => r.id === existing.id ? record : r) : [...host.records, record];
     if (!existing && host.records.length >= MAX_SCRIPTS) { say(t('At most {n} scripts: delete one first.', { n: MAX_SCRIPTS }), true); return; }
     ui.editing = record.id; ui.draft = { name: record.name, source: record.source, options: { ...record.options }, place: record.place };
-    if (!existing) host.showScripts();
-    keep(list, t('Saved “{name}”: it runs with the next update.', { name: record.name }));
+    if (!existing && record.on) host.showScripts();
+    keep(list, record.on ? t('Saved “{name}”: it runs with the next update.', { name: record.name }) :
+      t('Saved “{name}” off: switch it on when ready.', { name: record.name }));
   };
   const check = (): void => { const a = host.analysisOf({ ...probe, source: draft.source }); say(isError(a) ? errorText(a) : t('The script reads.'), isError(a)); };
   const forAi = (): void => {

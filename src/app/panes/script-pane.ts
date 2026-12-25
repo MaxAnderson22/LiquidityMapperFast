@@ -161,6 +161,9 @@ export class ScriptPane extends TimePane {
   readonly #alertNews = new AlertNews();
   /** Called with each new alert of a script that is on (the page sounds it through its alerts). */
   onAlert: (alert: ScriptAlert) => void = () => {};
+  /** The explicit local bridge observes changes made by the original Scripts panel. */
+  onRecordsChanged: () => void = () => {};
+  onEditorChanged: () => void = () => {};
   readonly #ui: ScriptsPanelState = { editing: null, draft: null, message: null, armed: null };
   #button: HTMLButtonElement;
 
@@ -185,6 +188,9 @@ export class ScriptPane extends TimePane {
 
   /** The scripts, in their order. */
   get records(): readonly ScriptRecord[] { return this.#records; }
+  get editing(): string | null { return this.#ui.editing; }
+  get editorUnsaved(): boolean { return unsaved(this, this.#ui); }
+  editorChanged(): void { this.onEditorChanged(); }
   /** What the pane drew last, for its Range summary (range/script-lines.ts): the same object while that does not change. */
   #rangeHeld: ScriptPaneHeld | null = null;
   get rangeHeld(): ScriptPaneHeld | null { return this.#rangeHeld; }
@@ -247,12 +253,14 @@ export class ScriptPane extends TimePane {
   #rowToolsKey = '';
 
   /** Open a script in the Scripts panel, from `anchor` (a row's or the map legend's button); one being written with changes not saved stays. */
-  openScript(id: string, anchor: HTMLElement): void {
+  openScript(id: string, anchor: HTMLElement, fromDesktop = false): void {
     const r = this.#records.find(x => x.id === id); if (!r) return;
     if (!(this.#ui.editing && this.#ui.editing !== id && unsaved(this, this.#ui)) && this.#ui.editing !== id) {
-      this.#ui.editing = id; this.#ui.draft = { name: r.name, source: r.source, options: { ...r.options }, place: r.place }; this.#ui.message = null;
+      this.#ui.editing = id; this.#ui.draft = { name: r.name, source: r.source, options: { ...r.options }, place: r.place }; this.#ui.message = null; this.#ui.saveOff = fromDesktop;
     }
+    if (fromDesktop) this.#ui.saveOff = true;
     if (this.#panel) this.#panel.render(this.#build); else this.openPanel(anchor);
+    this.onEditorChanged();
   }
 
   /** Hide a script where it is drawn, or show it again: hidden, it still runs and alerts, and its legend line or row stays. */
@@ -437,6 +445,7 @@ export class ScriptPane extends TimePane {
     this.rangeStale();
     this.#reportStatus();
     if (this.hasRows !== hadRows) this.onRowsChanged();
+    this.onRecordsChanged();
     return kept;
   }
 
@@ -459,15 +468,18 @@ export class ScriptPane extends TimePane {
    */
   readonly #build = (_tools: HTMLElement, body: HTMLElement): void => {
     buildScriptsPanel(this, body, () => this.#panel?.render(this.#build), this.#ui);
+    this.onEditorChanged();
     // Once the panel has its rows (and its scroll) back: the row under the pointer or with the keyboard is found again, and the list's
     // previews not yet worked out are worked out.
     queueMicrotask(() => this.#pvAfterBuild());
   };
   openPanel(anchor: HTMLElement = this.#button): void {
     // Against the window's right edge, over the order book: by its key it covered the map's newest candles, where a row pointed at shows its script.
-    this.#panel = togglePanel(anchor, { title: t('Scripts'), width: 520, align: 'edge', onClose: () => { this.#panel = null; panelClosed(this, this.#ui); this.#pvEnd(); }, stays: true, resizable: 'scripts' }, this.#build);
+    this.#panel = togglePanel(anchor, { title: t('Scripts'), width: 520, align: 'edge', onClose: () => { this.#panel = null; panelClosed(this, this.#ui); this.#pvEnd(); this.onEditorChanged(); }, stays: true, resizable: 'scripts' }, this.#build);
     if (this.#panel) this.#pvWire(this.#panel);
   }
+  /** Open for a host menu without the original button's toggle-to-close behaviour. */
+  showPanel(): void { if (!this.#panel) this.openPanel(this.panelAnchor()); }
   /** Write the list's statuses again with the latest results, in place (a menu or a switch under the pointer stays); not while a script is being written. */
   #refreshPanel(): void { if (this.#panel && !this.#ui.editing) refreshStatuses(this, this.#panel.body); }
 
@@ -590,13 +602,15 @@ export class ScriptPane extends TimePane {
    * or new text for one that exists (`id`). Nothing is kept until they press Save. Refused while a script is being written with changes
    * not saved.
    */
-  proposeScript(p: { name: string; source: string; place?: 'pane' | 'map'; id?: string }): 'shown' | 'busy' | 'unknown-script' {
+  proposeScript(p: { name: string; source: string; place?: 'pane' | 'map'; id?: string; options?: Record<string, OptionValue>; fromDesktop?: boolean }): 'shown' | 'busy' | 'unknown-script' {
     if (this.#ui.editing && unsaved(this, this.#ui)) return 'busy';
     const r = p.id === undefined ? null : this.#records.find(x => x.id === p.id) ?? null;
     if (p.id !== undefined && !r) return 'unknown-script';
     this.#ui.editing = r ? r.id : NEW_SCRIPT;
-    this.#ui.draft = { name: p.name || r?.name || '', source: p.source, options: r ? { ...r.options } : {}, place: p.place ?? r?.place ?? 'pane' };
-    this.#ui.message = { text: t('An assistant in your browser wrote this script. Read it, then press Save to keep it, or Back to drop it.'), error: false };
+    this.#ui.draft = { name: p.name || r?.name || '', source: p.source, options: p.options ? { ...p.options } : r ? { ...r.options } : {}, place: p.place ?? r?.place ?? 'pane' };
+    this.#ui.saveOff = p.fromDesktop === true;
+    this.#ui.message = { text: p.fromDesktop ? t('Draft from the Desktop. Check it, then save it off; switch it on from the list when ready.') :
+      t('An assistant in your browser wrote this script. Read it, then press Save to keep it, or Back to drop it.'), error: false };
     this.#ui.armed = null;
     if (this.#panel) this.#panel.render(this.#build); else this.openPanel(this.panelAnchor());
     return 'shown';

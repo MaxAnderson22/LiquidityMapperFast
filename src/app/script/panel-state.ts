@@ -27,6 +27,7 @@ export const choiceLabel = (c: OptionValue, texts: boolean): string => typeof c 
 export interface ScriptsHost {
   readonly records: readonly ScriptRecord[];
   setRecords(list: ScriptRecord[]): boolean;
+  editorChanged?(): void;
   resultOf(id: string): ScriptResult | null;
   warningsOf(id: string): readonly Warning[];
   analysisOf(r: ScriptRecord): Analysis | ScriptError;
@@ -52,6 +53,8 @@ export interface ScriptsPanelState {
   message: { text: string; error: boolean } | null;
   armed: string | null;
   about?: string | null;
+  /** A draft opened from Desktop is saved off; activation remains a separate command. */
+  saveOff?: boolean;
 }
 
 /** What a script's row says: where it draws, then off, waiting for its first run, an error, its warnings or its plots. */
@@ -86,5 +89,5 @@ export const sameOptions = (a: Readonly<Record<string, unknown>>, b: Readonly<Re
 export function panelClosed(host: ScriptsHost, ui: ScriptsPanelState): void {
   ui.armed = null; ui.about = null;
   if (ui.editing && unsaved(host, ui)) { ui.message = { text: t('Not saved'), error: false }; return; }
-  ui.editing = null; ui.draft = null; ui.message = null;
+  ui.editing = null; ui.draft = null; ui.message = null; ui.saveOff = false;
 }

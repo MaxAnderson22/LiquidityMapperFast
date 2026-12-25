@@ -304,6 +304,7 @@ async function main(): Promise<void> {
   const funding = new FundingPane(chart, store, heat.view, nlns);
   const lt = new LtPane(chart, store, heat.view, hub);
   const script = new ScriptPane(chart, store, heat.view, hub);
+  liquichartBridge.attachScripts(script);
   // Scripts read the candles the chart draws, its own and the exchange's before them, and the map asks for some before its left edge while they
   // run (Karl, 2026-11-03: a script's line began wherever the 500th candle back fell).
   script.candlesOf = state => heat.scriptCandles(state);
@@ -317,7 +318,7 @@ async function main(): Promise<void> {
   // The map's legend lists the scripts drawn on it, each with its buttons (open, switch off) in a layer over the map.
   heat.scriptLegend = (t, valued) => script.mapLegend(t, valued); heat.onScriptLegend = places => script.placeLegendTools(places); heat.root.append(script.legendTools);
   // The Scripts lamp and key in the top bar: the key opens the panel (from the pane's own button too), the lamp says what the scripts do.
-  toolbar.onOpenScripts = anchor => script.openPanel(anchor); script.onStatus = (note, name) => toolbar.setScriptsStatus(note, name);
+  toolbar.onOpenScripts = anchor => script.openPanel(anchor); script.onStatus = (note, name) => { toolbar.setScriptsStatus(note, name); liquichartBridge.refreshScripts(); };
   script.panelAnchor = () => toolbar.scriptsAnchor;
   // Tools an agent in the browser may call (agent/): read the chart and the scripts, try one, show one as a draft. Only a browser with page
   // tools loads them; nothing they do saves a script.
