@@ -18,7 +18,7 @@ export type LiquiChartBridgeCommand = 'get_state' | 'get_assets' | 'get_markets'
   'draw_magnet' | 'draw_undo' | 'draw_redo' | 'draw_inspect' | 'range_arm' | 'range_stop' |
   'get_panel_settings' | 'set_flow_setting' | 'set_book_setting' | 'set_depth_setting' |
   'set_remaining_panel_setting' | 'set_tool_setting' | 'set_alert_setting' | 'test_alert_sound' |
-  import('./scripts.ts').ScriptCommand;
+  import('./scripts.ts').ScriptCommand | import('./notify.ts').NotifyCommand;
 export type LiquiChartPanelId = 'cvd' | 'book' | 'profile' | 'depth' | 'oi' | 'sizes' | 'ls' | 'stats' | 'volume' | 'delta' | 'lt' | 'funding';
 export interface LiquiChartBridgePanel { id: LiquiChartPanelId; label: string; active: boolean }
 export type LiquiChartChartToolId = 'footprint' | 'trades' | 'liquidations' | 'liqLevels' | 'positions' | 'absorption' | 'traded' | 'tpo' | 'keyLevels' | 'vwap' | 'scripts';
@@ -46,7 +46,7 @@ export interface LiquiChartBridgeRequest {
   origin: string;
   id: string;
   command: LiquiChartBridgeCommand;
-  params?: { coin?: unknown; market?: unknown; timeframe?: unknown; source?: unknown; style?: unknown; contrast?: unknown; scale?: unknown; lit?: unknown; auto?: unknown; smooth?: unknown; panel?: unknown; tool?: unknown; alert?: unknown; active?: unknown; strength?: unknown; scope?: unknown; chartType?: unknown; direction?: unknown; part?: unknown; color?: unknown; extremeTags?: unknown; theme?: unknown; language?: unknown; timeZone?: unknown; units?: unknown; pane?: unknown; view?: unknown; height?: unknown; width?: unknown; side?: unknown; id?: unknown; name?: unknown; newName?: unknown; withSettings?: unknown; playing?: unknown; speed?: unknown; magnet?: unknown; text?: unknown; dashed?: unknown; field?: unknown; value?: unknown; options?: unknown; confirm?: unknown; token?: unknown };
+  params?: { coin?: unknown; market?: unknown; timeframe?: unknown; source?: unknown; style?: unknown; contrast?: unknown; scale?: unknown; lit?: unknown; auto?: unknown; smooth?: unknown; panel?: unknown; tool?: unknown; alert?: unknown; active?: unknown; strength?: unknown; scope?: unknown; chartType?: unknown; direction?: unknown; part?: unknown; color?: unknown; extremeTags?: unknown; theme?: unknown; language?: unknown; timeZone?: unknown; units?: unknown; pane?: unknown; view?: unknown; height?: unknown; width?: unknown; side?: unknown; id?: unknown; name?: unknown; newName?: unknown; withSettings?: unknown; playing?: unknown; speed?: unknown; magnet?: unknown; text?: unknown; dashed?: unknown; field?: unknown; value?: unknown; options?: unknown; confirm?: unknown; token?: unknown; enabled?: unknown; channel?: unknown; category?: unknown; mode?: unknown; price?: unknown };
 }
 
 export interface LiquiChartBridgeAsset { coin: string; volumeUsd: number; price: number }
@@ -98,6 +98,8 @@ export interface LiquiChartBridgeResponse {
   scripts?: Record<string, unknown>;
   scriptResult?: Record<string, unknown>;
   scriptFile?: string;
+  notify?: Record<string, unknown>;
+  notifyResult?: Record<string, unknown>;
   error?: { code: string; message: string };
 }
 
@@ -105,7 +107,7 @@ export interface LiquiChartBridgeEvent {
   protocol: 'liquichart.bridge';
   version: typeof LIQUICHART_BRIDGE_VERSION;
   origin: string;
-  event: 'ready' | 'state_changed' | 'heatmap_changed' | 'panels_changed' | 'chart_tools_changed' | 'alerts_changed' | 'visual_changed' | 'navigation_changed' | 'layout_changed' | 'drawings_changed' | 'panel_settings_changed' | 'scripts_changed';
+  event: 'ready' | 'state_changed' | 'heatmap_changed' | 'panels_changed' | 'chart_tools_changed' | 'alerts_changed' | 'visual_changed' | 'navigation_changed' | 'layout_changed' | 'drawings_changed' | 'panel_settings_changed' | 'scripts_changed' | 'notify_changed';
   state?: LiquiChartBridgeState;
   markets?: LiquiChartBridgeMarket[];
   heatmap?: LiquiChartBridgeHeatmap;
@@ -119,4 +121,5 @@ export interface LiquiChartBridgeEvent {
   drawings?: Record<string, unknown>;
   panelSettings?: import('./panel-settings.ts').PanelSettingsState;
   scripts?: Record<string, unknown>;
+  notify?: Record<string, unknown>;
 }

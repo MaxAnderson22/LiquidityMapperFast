@@ -666,6 +666,7 @@ async function main(): Promise<void> {
   }, browserStore());
   heat.draw = draw;
   toolbar.attachNotify(notify, draw);
+  liquichartBridge.attachNotify(notify, draw, toolbar);
   /** The chart market's book's newest time seen: the bells' heartbeat moves on only when it does (`draw.alive`). */
   let bookStamp = 0;
   const drawBar = new DrawBar(draw, {

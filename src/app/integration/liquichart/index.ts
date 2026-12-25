@@ -19,7 +19,11 @@ import type { Store } from '../../store.ts';
 import { extendedOf, isExtendedCommand, navigationOf, layoutOf, drawingsOf, type ExtendedContext } from './extended.ts';
 import { isPanelSettingCommand, panelSettingsOf, setPanelSetting, type PanelSettingsContext, type PanelSettingsState } from './panel-settings.ts';
 import { isScriptCommand, ScriptsBridge } from './scripts.ts';
+import { isNotifyCommand, NotifyBridge } from './notify.ts';
 import type { ScriptPane } from '../../panes/script-pane.ts';
+import type { Notify } from '../../notify/notify.ts';
+import type { DrawController } from '../../draw/controller.ts';
+import type { Toolbar } from '../../toolbar.ts';
 import type { Sounds } from '../../sound/sounds.ts';
 import type { Alerts } from '../../sound/alerts.ts';
 import type { AlertKind } from '../../sound/rules.ts';
@@ -66,6 +70,8 @@ interface LiquiChartBridgePublic {
   attachSoundTests(sounds: Sounds, alerts: Alerts): void;
   attachScripts(pane: ScriptPane): void;
   refreshScripts(): void;
+  attachNotify(notify: Notify, draw: DrawController, toolbar: Toolbar): void;
+  refreshNotify(): void;
 }
 
 declare global {
@@ -201,7 +207,7 @@ function validRequest(value: unknown, origin: string): value is LiquiChartBridge
       request.command === 'get_visual_settings' || request.command === 'set_scope' || request.command === 'set_chart_type' ||
       request.command === 'set_candle_color' || request.command === 'set_extreme_tags' || request.command === 'set_theme' ||
       request.command === 'set_language' || request.command === 'set_time_zone' || request.command === 'set_units' ||
-      request.command === 'test_alert_sound' || isExtendedCommand(request.command) || isPanelSettingCommand(request.command) || isScriptCommand(request.command));
+      request.command === 'test_alert_sound' || isExtendedCommand(request.command) || isPanelSettingCommand(request.command) || isScriptCommand(request.command) || isNotifyCommand(request.command));
 }
 
 export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
@@ -211,6 +217,12 @@ export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
   let panelContext: PanelSettingsContext | null = null;
   let soundTests: { sounds: Sounds; alerts: Alerts } | null = null;
   let scripts: ScriptsBridge | null = null;
+  let notify: NotifyBridge | null = null;
+  const emitNotify = (): void => {
+    if (!notify) return;
+    window[HOST_KEY]?.emit({ protocol: PROTOCOL, version: LIQUICHART_BRIDGE_VERSION, origin,
+      event: 'notify_changed', notify: notify.state() });
+  };
   const emitScripts = (): void => {
     if (!scripts) return;
     window[HOST_KEY]?.emit({ protocol: PROTOCOL, version: LIQUICHART_BRIDGE_VERSION, origin,
@@ -234,7 +246,12 @@ export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
     if (!validRequest(value, origin)) return invalid(candidate, origin, 'invalid_request', 'Invalid bridge request or origin.');
     const request = value as LiquiChartBridgeRequest;
     try {
-      if (request.command === 'get_state') return response(request, origin, stateOf(store), undefined, { assets: await assetsOf(), markets: marketsOf(store), heatmap: heatmapOf(store), panels: panelsOf(store), chartTools: chartToolsOf(store, positions), alerts: alertsOf(store), waveStrength: store.state.waveStrength, visual: visualOf(store), ...(extended ? { navigation: navigationOf(store, extended), layout: layoutOf(store, extended), drawings: drawingsOf(store, extended) } : {}), ...(panelContext ? { panelSettings: panelSettingsOf(store, panelContext) } : {}), ...(scripts ? { scripts: scripts.state() } : {}), selectionConfirmed: true });
+      if (request.command === 'get_state') return response(request, origin, stateOf(store), undefined, { assets: await assetsOf(), markets: marketsOf(store), heatmap: heatmapOf(store), panels: panelsOf(store), chartTools: chartToolsOf(store, positions), alerts: alertsOf(store), waveStrength: store.state.waveStrength, visual: visualOf(store), ...(extended ? { navigation: navigationOf(store, extended), layout: layoutOf(store, extended), drawings: drawingsOf(store, extended) } : {}), ...(panelContext ? { panelSettings: panelSettingsOf(store, panelContext) } : {}), ...(scripts ? { scripts: scripts.state() } : {}), ...(notify ? { notify: notify.state() } : {}), selectionConfirmed: true });
+      if (isNotifyCommand(request.command)) {
+        if (!notify) return response(request, origin, undefined, { code: 'unavailable', message: 'Notify is not ready.' });
+        const result = await notify.run(request.command, request.params ?? {});
+        return response(request, origin, undefined, result.error as { code: string; message: string } | undefined, result);
+      }
       if (isScriptCommand(request.command)) {
         if (!scripts) return response(request, origin, undefined, { code: 'unavailable', message: 'Scripts are not ready.' });
         const result = await scripts.run(request.command, request.params ?? {});
@@ -445,6 +462,7 @@ export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
       store.set({ timeframe });
       return response(request, origin, stateOf(store), undefined, { markets: marketsOf(store), selectionConfirmed: true });
     } catch (error) {
+      if (isNotifyCommand(request.command)) return response(request, origin, undefined, { code: 'notify_error', message: 'Notify operation failed.' });
       return response(request, origin, undefined, { code: 'state_error', message: error instanceof Error ? error.message : String(error) });
     }
   };
@@ -472,7 +490,10 @@ export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
     attachSoundTests(sounds, alerts) { soundTests = { sounds, alerts }; },
     attachScripts(pane) { scripts = new ScriptsBridge(store, pane, emitScripts); emitScripts(); },
     refreshScripts: emitScripts,
+    attachNotify(next, draw, toolbar) { notify = new NotifyBridge(next, draw, toolbar, emitNotify); emitNotify(); },
+    refreshNotify: emitNotify,
   };
+  window.addEventListener('focus', emitNotify);
   window[BRIDGE_KEY] = bridge;
   const host = window[HOST_KEY];
   host?.announce();

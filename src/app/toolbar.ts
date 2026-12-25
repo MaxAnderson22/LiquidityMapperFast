@@ -1336,6 +1336,8 @@ export class Toolbar {
     const build = (tools: HTMLElement, body: HTMLElement): void => { tools.append(helpButton('notify')); buildNotifyPanel(notify, draw, this.store, () => this.#notifyPanel?.render(build), tools, body); };
     this.#notifyPanel = this.#track(togglePanel(anchor, { title: t('Notify'), width: 430, align: 'left', onClose: () => { this.#notifyPanel = null; } }, build), build);
   }
+  /** Open the original form from the host menu without toggling it closed. */
+  showNotifyPanel(): void { if (!this.#notifyPanel || openedPanel() !== this.#notifyPanel) this.#openNotify(this.#notifyBell); }
 
   /** The Notify lamp: off, lit while this tab sends, amber while it is on with nowhere to send or another tab of the coin sends. */
   #syncNotify(): void {
