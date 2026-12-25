@@ -12,8 +12,11 @@ import { CUE_LOOKS, HEAT_KINDS, SENSES, readLadderCues } from '../../panes/ladde
 import { readPullWindow } from '../../panes/pull-stack.ts';
 import { panelSwitchOn, setPanelSwitch } from '../../sound/panel.ts';
 import { LADDER_CURVES, type Store } from '../../store.ts';
+import type { Positions } from '../../positions/positions.ts';
+import { internalSettingsOf, setInternalSetting, type InternalSettingsState, type InternalBlock } from './internal-settings.ts';
 
-export const PANEL_SETTING_COMMANDS = ['get_panel_settings', 'set_flow_setting', 'set_book_setting', 'set_depth_setting'] as const;
+export const PANEL_SETTING_COMMANDS = ['get_panel_settings', 'set_flow_setting', 'set_book_setting', 'set_depth_setting',
+  'set_remaining_panel_setting', 'set_tool_setting', 'set_alert_setting'] as const;
 export type PanelSettingCommand = typeof PANEL_SETTING_COMMANDS[number];
 export const isPanelSettingCommand = (value: unknown): value is PanelSettingCommand =>
   typeof value === 'string' && (PANEL_SETTING_COMMANDS as readonly string[]).includes(value);
@@ -24,9 +27,9 @@ export interface SettingControl {
   options?: readonly SettingValue[]; min?: number; max?: number; step?: number; effective?: SettingValue;
 }
 export interface SettingSection { id: string; available: boolean; reason?: string; controls: SettingControl[] }
-export interface PanelSettingsState { flow: SettingSection; book: SettingSection; depth: { panes: SettingSection[] } }
+export interface PanelSettingsState extends InternalSettingsState { flow: SettingSection; book: SettingSection; depth: { panes: SettingSection[] } }
 export interface PanelSettingsResult { panelSettings?: PanelSettingsState; error?: { code: string; message: string } }
-export interface PanelSettingsContext { cvd: CvdPane; ladder: LadderPane }
+export interface PanelSettingsContext { cvd: CvdPane; ladder: LadderPane; positions: Positions | null }
 
 const fail = (code: string): PanelSettingsResult => ({ error: { code, message: code } });
 const oneOf = <T extends string | number>(options: readonly T[], value: unknown): value is T => options.includes(value as T);
@@ -79,7 +82,7 @@ function depthSection(store: Store, id: DepthPaneId): SettingSection {
 }
 
 export function panelSettingsOf(store: Store, c: PanelSettingsContext): PanelSettingsState {
-  return { flow: flowOf(store, c), book: bookOf(store, c), depth: { panes: [depthSection(store, 'depth'),
+  return { ...internalSettingsOf(store, c), flow: flowOf(store, c), book: bookOf(store, c), depth: { panes: [depthSection(store, 'depth'),
     ...store.state.depthCopies.map(copy => depthSection(store, depthCopyId(copy.n)))] } };
 }
 
@@ -90,6 +93,14 @@ export function setPanelSetting(store: Store, c: PanelSettingsContext, command: 
   params: { field?: unknown; value?: unknown; pane?: unknown }): PanelSettingsResult {
   const field = params.field, value = params.value;
   if (typeof field !== 'string') return fail('invalid_field');
+  if (command === 'set_remaining_panel_setting' || command === 'set_tool_setting' || command === 'set_alert_setting') {
+    const id = params.pane;
+    if (typeof id !== 'string') return fail('invalid_section');
+    const block: InternalBlock = command === 'set_remaining_panel_setting' ? 'remainingPanels' :
+      command === 'set_tool_setting' ? 'tools' : 'advancedAlerts';
+    const error = setInternalSetting(store, c, block, id, field, value);
+    return error ? fail(error) : { panelSettings: panelSettingsOf(store, c) };
+  }
   const before = panelSettingsOf(store, c);
   if (command === 'set_flow_setting') {
     if (!allowed(before.flow, field)) return fail('flow_setting_unavailable');

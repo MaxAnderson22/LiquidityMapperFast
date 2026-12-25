@@ -18,6 +18,9 @@ import type { Positions } from '../../positions/positions.ts';
 import type { Store } from '../../store.ts';
 import { extendedOf, isExtendedCommand, navigationOf, layoutOf, drawingsOf, type ExtendedContext } from './extended.ts';
 import { isPanelSettingCommand, panelSettingsOf, setPanelSetting, type PanelSettingsContext, type PanelSettingsState } from './panel-settings.ts';
+import type { Sounds } from '../../sound/sounds.ts';
+import type { Alerts } from '../../sound/alerts.ts';
+import type { AlertKind } from '../../sound/rules.ts';
 import {
   LIQUICHART_BRIDGE_ORIGIN,
   LIQUICHART_BRIDGE_VERSION,
@@ -58,6 +61,7 @@ interface LiquiChartBridgePublic {
   refreshDrawings(): void;
   attachPanelSettings(context: PanelSettingsContext): void;
   refreshPanelSettings(): void;
+  attachSoundTests(sounds: Sounds, alerts: Alerts): void;
 }
 
 declare global {
@@ -169,7 +173,7 @@ const visualOf = (store: Store): LiquiChartBridgeVisualSettings => {
   };
 };
 
-const response = (request: LiquiChartBridgeRequest, origin: string, state?: LiquiChartBridgeState, error?: { code: string; message: string }, extra: { assets?: LiquiChartBridgeAsset[]; markets?: LiquiChartBridgeMarket[]; heatmap?: LiquiChartBridgeHeatmap; panels?: LiquiChartBridgePanel[]; panel?: LiquiChartBridgePanel; chartTools?: LiquiChartBridgeChartTool[]; chartTool?: LiquiChartBridgeChartTool; alerts?: LiquiChartBridgeAlert[]; alert?: LiquiChartBridgeAlert; waveStrength?: number; visual?: LiquiChartBridgeVisualSettings; navigation?: Record<string, unknown>; layout?: Record<string, unknown>; drawings?: Record<string, unknown>; panelSettings?: PanelSettingsState; reload?: boolean; selectionConfirmed?: boolean } = {}): LiquiChartBridgeResponse => ({
+const response = (request: LiquiChartBridgeRequest, origin: string, state?: LiquiChartBridgeState, error?: { code: string; message: string }, extra: { assets?: LiquiChartBridgeAsset[]; markets?: LiquiChartBridgeMarket[]; heatmap?: LiquiChartBridgeHeatmap; panels?: LiquiChartBridgePanel[]; panel?: LiquiChartBridgePanel; chartTools?: LiquiChartBridgeChartTool[]; chartTool?: LiquiChartBridgeChartTool; alerts?: LiquiChartBridgeAlert[]; alert?: LiquiChartBridgeAlert; waveStrength?: number; visual?: LiquiChartBridgeVisualSettings; navigation?: Record<string, unknown>; layout?: Record<string, unknown>; drawings?: Record<string, unknown>; panelSettings?: PanelSettingsState; soundTest?: { kind: string; id: string; side: string; accepted: true }; reload?: boolean; selectionConfirmed?: boolean } = {}): LiquiChartBridgeResponse => ({
   protocol: PROTOCOL, version: LIQUICHART_BRIDGE_VERSION, origin, id: request.id, ok: !error, ...(state ? { state } : {}), ...(error ? { error } : {}), ...extra,
 });
 
@@ -193,7 +197,7 @@ function validRequest(value: unknown, origin: string): value is LiquiChartBridge
       request.command === 'get_visual_settings' || request.command === 'set_scope' || request.command === 'set_chart_type' ||
       request.command === 'set_candle_color' || request.command === 'set_extreme_tags' || request.command === 'set_theme' ||
       request.command === 'set_language' || request.command === 'set_time_zone' || request.command === 'set_units' ||
-      isExtendedCommand(request.command) || isPanelSettingCommand(request.command));
+      request.command === 'test_alert_sound' || isExtendedCommand(request.command) || isPanelSettingCommand(request.command));
 }
 
 export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
@@ -201,6 +205,7 @@ export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
   let positions: Positions | null = null;
   let extended: ExtendedContext | null = null;
   let panelContext: PanelSettingsContext | null = null;
+  let soundTests: { sounds: Sounds; alerts: Alerts } | null = null;
   const emitPanelSettings = (): void => {
     if (!panelContext) return;
     window[HOST_KEY]?.emit({ protocol: PROTOCOL, version: LIQUICHART_BRIDGE_VERSION, origin,
@@ -226,6 +231,20 @@ export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
           setPanelSetting(store, panelContext, request.command, request.params ?? {});
         if (!result.error) emitPanelSettings();
         return response(request, origin, undefined, result.error, result);
+      }
+      if (request.command === 'test_alert_sound') {
+        if (!soundTests) return response(request, origin, undefined, { code: 'unavailable', message: 'Sound engine is not ready.' });
+        if (store.state.soundState !== 'running') return response(request, origin, undefined,
+          { code: 'sound_locked', message: 'Click the Mapper page to unlock audio before testing sounds.' });
+        const kind = request.params?.pane, id = request.params?.id, side = request.params?.side;
+        if (kind === 'trade' && typeof id === 'string' && store.state.sounds.tiers.some(t => t.id === id) && (side === 'buy' || side === 'sell'))
+          soundTests.sounds.test(id, side);
+        else if (kind === 'liquidation' && typeof id === 'string' && store.state.sounds.liquidations.tiers.some(t => t.id === id) && (side === 'long' || side === 'short'))
+          soundTests.sounds.testLiquidation(id, side);
+        else if (kind === 'panel' && typeof id === 'string' && (['flow-burst', 'bar-delta', 'wall-appeared', 'wall-pulled', 'imbalance', 'depth-extreme', 'oi-jump'] as readonly string[]).includes(id) && (side === 'buy' || side === 'sell' || side === 'none'))
+          soundTests.alerts.test(id as AlertKind, side === 'none' ? null : side);
+        else return response(request, origin, undefined, { code: 'invalid_sound_test', message: 'Unknown sound test.' });
+        return response(request, origin, undefined, undefined, { soundTest: { kind, id: id as string, side: side as string, accepted: true } });
       }
       if (isExtendedCommand(request.command)) {
         if (!extended) return response(request, origin, undefined, { code: 'unavailable', message: 'Mapper controls are not ready.' });
@@ -427,7 +446,7 @@ export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
   };
   const bridge: LiquiChartBridgePublic = {
     dispatch,
-    attachPositions(next) { positions = next; next?.prefs.subscribe(refreshTools); refreshTools(); },
+    attachPositions(next) { positions = next; next?.prefs.subscribe(() => { refreshTools(); emitPanelSettings(); }); refreshTools(); emitPanelSettings(); },
     refreshTools,
     attachExtended(context) { extended = context; emitExtended('navigation_changed'); emitExtended('layout_changed'); emitExtended('drawings_changed'); },
     refreshNavigation() { emitExtended('navigation_changed'); },
@@ -435,6 +454,7 @@ export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
     refreshDrawings() { emitExtended('drawings_changed'); },
     attachPanelSettings(context) { panelContext = context; emitPanelSettings(); },
     refreshPanelSettings: emitPanelSettings,
+    attachSoundTests(sounds, alerts) { soundTests = { sounds, alerts }; },
   };
   window[BRIDGE_KEY] = bridge;
   const host = window[HOST_KEY];
@@ -446,7 +466,14 @@ export function installLiquiChartBridge(store: Store): LiquiChartBridgePublic {
     if (changed.has('cvd') || changed.has('flowView') || changed.has('phoneFlow') || changed.has('phoneTape') || changed.has('show') ||
       changed.has('grouping') || changed.has('ladderMode') || changed.has('ladderShow') || changed.has('ladderCurves') || changed.has('pullStack') ||
       changed.has('ladderCues') || changed.has('depthBands') || changed.has('liqBands') || changed.has('depthSource') || changed.has('depthCopies') ||
-      changed.has('depthFirst') || changed.has('sounds')) emitPanelSettings();
+      changed.has('depthFirst') || changed.has('sounds') || changed.has('highlight') || changed.has('absorption') ||
+      changed.has('trades') || changed.has('liquidations') || changed.has('liqLevels') || changed.has('traded') ||
+      changed.has('tpo') || changed.has('keyLevels') || changed.has('vwap') || changed.has('footprint') ||
+      changed.has('delta') || changed.has('lt') || changed.has('barStatOptions') || changed.has('oiChange') ||
+      changed.has('oiTable') || changed.has('sizesTable') || changed.has('sizeBars') || changed.has('lsMetric') ||
+      changed.has('lsHl') || changed.has('lsHlUnit') || changed.has('lsExchanges') || changed.has('lsTable') ||
+      changed.has('deltaTable') || changed.has('ltTable') || changed.has('fundingTable') || changed.has('fundingVenue') ||
+      changed.has('marketId') || changed.has('markets')) emitPanelSettings();
     if (changed.has('replay')) emitExtended('navigation_changed');
     if (changed.has('show') || changed.has('flowView')) emitExtended('layout_changed');
     if (changed.has('draw') || changed.has('replay') || changed.has('range') || changed.has('rangeTool')) emitExtended('drawings_changed');

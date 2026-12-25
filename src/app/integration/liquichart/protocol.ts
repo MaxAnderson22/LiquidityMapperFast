@@ -16,7 +16,8 @@ export type LiquiChartBridgeCommand = 'get_state' | 'get_assets' | 'get_markets'
   'layout_apply_preset' | 'layout_apply_saved' | 'layout_save' | 'layout_update' | 'layout_rename' | 'layout_duplicate' | 'layout_remove' |
   'get_drawings' | 'draw_arm' | 'draw_cancel' | 'draw_find' | 'draw_duplicate' | 'draw_remove' | 'draw_lock' | 'draw_hide' | 'draw_text' | 'draw_color' | 'draw_width' | 'draw_dashed' |
   'draw_magnet' | 'draw_undo' | 'draw_redo' | 'draw_inspect' | 'range_arm' | 'range_stop' |
-  'get_panel_settings' | 'set_flow_setting' | 'set_book_setting' | 'set_depth_setting';
+  'get_panel_settings' | 'set_flow_setting' | 'set_book_setting' | 'set_depth_setting' |
+  'set_remaining_panel_setting' | 'set_tool_setting' | 'set_alert_setting' | 'test_alert_sound';
 export type LiquiChartPanelId = 'cvd' | 'book' | 'profile' | 'depth' | 'oi' | 'sizes' | 'ls' | 'stats' | 'volume' | 'delta' | 'lt' | 'funding';
 export interface LiquiChartBridgePanel { id: LiquiChartPanelId; label: string; active: boolean }
 export type LiquiChartChartToolId = 'footprint' | 'trades' | 'liquidations' | 'liqLevels' | 'positions' | 'absorption' | 'traded' | 'tpo' | 'keyLevels' | 'vwap' | 'scripts';
@@ -92,6 +93,7 @@ export interface LiquiChartBridgeResponse {
   layout?: Record<string, unknown>;
   drawings?: Record<string, unknown>;
   panelSettings?: import('./panel-settings.ts').PanelSettingsState;
+  soundTest?: { kind: string; id: string; side: string; accepted: true };
   error?: { code: string; message: string };
 }
 
