@@ -50,6 +50,8 @@ export type FeedsIn =
    */
   | { type: 'init'; selected: string[] | null; known: string[] | null; persist: boolean; coin: Coin; tier: number; database: string; lock: string; history: string; historyHours: number; memory: MemoryClass }
   | { type: 'select'; selected: string[] }
+  /** The page is leaving this coin: cancel its pending history manifest request. */
+  | { type: 'cancelHistory' }
   /** The page is going away: write what has not been saved. */
   | { type: 'flush' }
   /** Whether the page is shown (the worker has no document): a hidden page's far books are not read (shared/far-book.ts). */

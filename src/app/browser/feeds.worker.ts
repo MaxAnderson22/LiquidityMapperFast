@@ -32,6 +32,7 @@ const post = (message: FeedsOut, transfer: Transferable[] = []): void => scope.p
 
 let engine: Engine | null = null;
 let recordings: Recordings | null = null;
+let latestAbort: AbortController | null = null;
 /** Whether this tab holds the role of writing recordings. */
 let recording = false;
 
@@ -127,7 +128,8 @@ async function readRecordings(database: string, lock: string, history: string, h
     recovered: (): void => { failing = false; console.info('recordings are being saved again'); post({ type: 'recording', recording }); },
   };
   // The service's latest.json is asked for while the recordings are read back: the import asks it first, and it is in by then.
-  const latest = history && historyHours > 0 ? readLatest(history) : null;
+  latestAbort = history && historyHours > 0 ? new AbortController() : null;
+  const latest = latestAbort ? readLatest(history, { latestMs: 5_000, attempts: 3, signal: latestAbort.signal }) : null;
   // Where the long history begins, said at once: the page frames its first view on it (`Hub.framedSince`) while the hours are still being read.
   void latest?.then(answer => { const ahead = parseTilesInfo(answer.latest?.tiles); if (ahead) post({ type: 'depthFrom', first: ahead.first }); });
   // A phone or a tablet holds what its memory takes (app/history-window.ts `HISTORY_WORK`): its recordings from the hours it reads of the
@@ -203,6 +205,7 @@ async function answer(call: RpcCall, run: Engine): Promise<{ result: unknown; tr
 
 scope.onmessage = event => {
   const message = event.data;
+  if (message.type === 'cancelHistory') { latestAbort?.abort(); return; }
   if (message.type === 'visible') { setPageShown(message.shown); return; }
   if (message.type === 'init') { init(message.selected, message.known, message.persist, message.coin, message.tier, message.database, message.lock, message.history, message.historyHours, message.memory).catch(error => post({ type: 'failed', error: error instanceof Error ? error.message : String(error) })); return; }
   if (!engine) { if (message.type === 'rpc') post({ type: 'rpc', id: message.id, error: 'the engine has not started' }); return; }

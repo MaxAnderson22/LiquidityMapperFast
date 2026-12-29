@@ -649,21 +649,38 @@ const nextTask = (): Promise<void> => new Promise(resolve => setTimeout(resolve,
 export type LatestAnswer = { latest: HistoryLatest; error?: undefined } | { latest?: undefined; error: string };
 
 /**
- * The service's `latest.json`, given up after `latestMs` or when `signal` aborts; never rejects. The import asks for it first; a page asks
- * for it while its recordings are read back (app/browser/feeds.worker.ts), so the import does not wait a round trip for it after them.
+ * The service's `latest.json`: each attempt gives up after `latestMs`, and a caller may retry transient failures up to `attempts` times.
+ * An external abort stops the request and further attempts. The page asks while recordings are read back (feeds.worker.ts); this never rejects.
  */
-export async function readLatest(url: string, { latestMs = 2_000, fetcher = (u, init) => fetch(u, init), signal }: { latestMs?: number; fetcher?: Fetch; signal?: AbortSignal } = {}): Promise<LatestAnswer> {
-  const first = new AbortController(), timer = setTimeout(() => first.abort(), latestMs), stop = (): void => first.abort();
-  signal?.addEventListener('abort', stop);
-  try {
-    const response = await fetcher(`${url}/latest.json`, { signal: first.signal });
-    if (!response.ok) return { error: `latest.json: HTTP ${response.status}` };
-    const latest = await response.json() as HistoryLatest | null;
-    if (!latest || latest.v !== 1 || typeof latest.steps !== 'object' || latest.steps === null) return { error: `latest.json: unreadable (${latest === null ? 'null' : typeof latest})` };
-    return { latest };
-  } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error) };
-  } finally { clearTimeout(timer); signal?.removeEventListener('abort', stop); }
+export async function readLatest(url: string, { latestMs = 2_000, attempts = 1, fetcher = (u, init) => fetch(u, init), signal }: { latestMs?: number; attempts?: number; fetcher?: Fetch; signal?: AbortSignal } = {}): Promise<LatestAnswer> {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    if (signal?.aborted) return { error: 'aborted' };
+    const first = new AbortController(), stop = (): void => first.abort();
+    signal?.addEventListener('abort', stop, { once: true });
+    const timer = setTimeout(stop, latestMs);
+    let rejectAbort!: (error: Error) => void;
+    const aborted = new Promise<never>((_, reject) => { rejectAbort = reject; });
+    const onAbort = (): void => rejectAbort(new Error('aborted'));
+    first.signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      const response = await Promise.race([fetcher(`${url}/latest.json`, { signal: first.signal }), aborted]);
+      if (!response.ok) {
+        if (attempt + 1 < attempts && (response.status === 408 || response.status === 425 || response.status === 429 || response.status >= 500)) continue;
+        return { error: `latest.json: HTTP ${response.status}` };
+      }
+      const latest = await Promise.race([response.json() as Promise<HistoryLatest | null>, aborted]);
+      if (!latest || latest.v !== 1 || typeof latest.steps !== 'object' || latest.steps === null) return { error: `latest.json: unreadable (${latest === null ? 'null' : typeof latest})` };
+      return { latest };
+    } catch (error) {
+      if (signal?.aborted) return { error: 'aborted' };
+      if (attempt + 1 === attempts) return { error: error instanceof Error ? error.message : String(error) };
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', stop);
+      first.signal.removeEventListener('abort', onAbort);
+    }
+  }
+  return { error: 'latest.json: no attempt' };
 }
 
 /**
@@ -671,7 +688,8 @@ export async function readLatest(url: string, { latestMs = 2_000, fetcher = (u, 
  * the service's grid steps, never rejects.
  */
 export async function importHistory({ url, held, add, addRows, since, now, budgetMs = 5_000, latestMs = 2_000, work = Infinity, fetcher = (u, init) => fetch(u, init), latest: asked }: ImportOptions): Promise<{ hours: number; columns: number; rows: number; failed: number; read: number[]; over: number; steps?: Record<string, number>; tiles?: TilesInfo | null; error?: string }> {
-  const abort = new AbortController(), timer = setTimeout(() => abort.abort(), budgetMs);
+  const abort = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | null = asked ? null : setTimeout(() => abort.abort(), budgetMs);
   // `over`: the hours whose footprint minutes and large trades were cut or left out, past the device's share (`work`).
   const done = { hours: 0, columns: 0, rows: 0, failed: 0, read: [] as number[], over: 0 };
   const bounded = Number.isFinite(work);
@@ -679,6 +697,8 @@ export async function importHistory({ url, held, add, addRows, since, now, budge
   try {
     const answer = await (asked ?? readLatest(url, { latestMs, fetcher, signal: abort.signal }));
     if (answer.error !== undefined) return { ...done, error: answer.error };
+    // A manifest prefetched during IndexedDB opening may have retried; give the hour files their own import budget after it arrives.
+    if (asked) timer = setTimeout(() => abort.abort(), budgetMs);
     let latest = answer.latest;
     const steps: Record<string, number> = {};
     for (const [inst, step] of Object.entries(latest.steps)) if (typeof step === 'number' && step > 0 && Number.isFinite(step)) steps[inst] = step;
@@ -740,5 +760,5 @@ export async function importHistory({ url, held, add, addRows, since, now, budge
     return { ...done, steps, tiles: parseTilesInfo(latest.tiles) };
   } catch (error) {
     return { ...done, error: error instanceof Error ? error.message : String(error) };
-  } finally { clearTimeout(timer); }
+  } finally { if (timer) clearTimeout(timer); }
 }

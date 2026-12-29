@@ -273,6 +273,55 @@ test('a latest.json asked for while the recordings were read back is the one the
   assert.equal(failed.hours, 0);
 });
 
+test('the opening manifest recovers after a timed-out request and remains available for BTC, ETH and SOL', async () => {
+  for (const coin of ['BTC', 'ETH', 'SOL']) {
+    const latest: HistoryLatest = { v: 1, coin, first: null, last: null, open: null, steps: {}, tiles: { v: 1, levels: [8, 16], packSpan: 32768, first: HOUR, through: HOUR } };
+    let calls = 0;
+    const fetcher = (_url: string, _init: { signal: AbortSignal }) => {
+      calls++;
+      if (calls === 1) return new Promise<never>(() => {});
+      return Promise.resolve({ ok: true, status: 200, json: async () => latest, arrayBuffer: async () => new ArrayBuffer(0) });
+    };
+    const answer = await readLatest(`https://h.test/v1/${coin.toLowerCase()}`, { latestMs: 20, attempts: 3, fetcher });
+    assert.equal(calls, 2, `${coin}: one timeout, then recovery`);
+    assert.equal(answer.latest?.coin, coin);
+    const done = await importHistory({ url: `https://h.test/v1/${coin.toLowerCase()}`, held: heldOf([]), add: () => 0, since: HOUR, now: HOUR, latest: Promise.resolve(answer) });
+    assert.deepEqual(done.tiles?.levels, [8, 16], `${coin}: the recovered manifest reaches the tile reader`);
+  }
+});
+
+test('BTC keeps its hour import budget after a slow prefetched manifest', async () => {
+  const latest: HistoryLatest = { v: 1, coin: 'BTC', first: HOUR, last: HOUR, open: null, steps: { 'binance:BTCUSDT': 20 } };
+  const prefetched = new Promise<{ latest: HistoryLatest }>(resolve => setTimeout(() => resolve({ latest }), 250));
+  const done = await importHistory({
+    url: 'https://h.test/v1/btc', held: heldOf([]), add: columns => columns.length,
+    since: HOUR, now: HOUR + 30 * 60_000, budgetMs: 200, latest: prefetched,
+    fetcher: async () => ({ ok: true, status: 200, json: async () => null, arrayBuffer: async () => fixture() }),
+  });
+  assert.equal(done.hours, 1, 'the manifest wait does not consume the hour-file budget');
+});
+
+test('the opening manifest stops retrying when its coin is left or the response is permanent', async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  const stalled = (_url: string, init: { signal: AbortSignal }) => {
+    calls++;
+    return new Promise<never>((_, reject) => init.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true }));
+  };
+  const pending = readLatest('https://h.test/v1/eth', { latestMs: 5_000, attempts: 3, fetcher: stalled, signal: controller.signal });
+  controller.abort();
+  assert.equal((await pending).error, 'aborted');
+  assert.equal(calls, 1, 'leaving the coin does not start another attempt');
+  let refused = 0;
+  const answer = await readLatest('https://h.test/v1/eth', { attempts: 3, fetcher: async () => { refused++; return { ok: false, status: 404, json: async () => null, arrayBuffer: async () => new ArrayBuffer(0) }; } });
+  assert.equal(answer.error, 'latest.json: HTTP 404');
+  assert.equal(refused, 1);
+  let unavailable = 0;
+  const exhausted = await readLatest('https://h.test/v1/eth', { attempts: 3, fetcher: async () => { unavailable++; return { ok: false, status: 503, json: async () => null, arrayBuffer: async () => new ArrayBuffer(0) }; } });
+  assert.equal(exhausted.error, 'latest.json: HTTP 503');
+  assert.equal(unavailable, 3, 'at most two new attempts');
+});
+
 test('a whole record that is not a sane minute is left out; the rest of the hour stays (Sonnet)', () => {
   const bytes = new Uint8Array(fixture()), view = new DataView(bytes.buffer);
   // The first record: its samples field (after length, kind, id length, id and time) set to 0.
