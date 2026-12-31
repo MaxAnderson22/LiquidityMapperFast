@@ -649,7 +649,7 @@ export class DepthPane extends TimePane {
   #offPlus: () => void = () => {};
   #tune: Tune | null = null;
   readonly #onHistory = (): void => this.invalidate();
-  constructor(host: HTMLElement, store: Store, view: View, private hub: Hub, setup: DepthSetup = firstDepthSetup(store)) {
+  constructor(host: HTMLElement, store: Store, view: View, private hub: Hub, setup: DepthSetup = firstDepthSetup(store), depthHistoryPaused = false) {
     super(host, store, view, 'depth', setup.id);
     this.setup = setup;
     depthHistoryListeners.add(this.#onHistory);
@@ -661,7 +661,7 @@ export class DepthPane extends TimePane {
     this.head.querySelector('strong')!.after(helpButton('depthPane'));
     // What the bands add up: the order book's resting orders, or the liquidation levels of Hyperliquid's BTC positions.
     const source = el('label', { class: 'ctl', tip: t('What the bands add up: the order book\'s resting bids and asks, or the liquidation levels of Hyperliquid\'s BTC positions (longs below the price, shorts above), from HyperTracker about every 30 minutes.') }, t('Source'));
-    this.#source.append(new Option(t('Order book'), 'book'));
+    if (!depthHistoryPaused) this.#source.append(new Option(t('Order book'), 'book'));
     if (liqLevelsUrl()) this.#source.append(new Option(t('Levels'), 'liq'));
     this.#source.onchange = () => this.setup.setSource(this.#source.value === 'liq' && liqLevelsUrl() ? 'liq' : 'book');
     source.append(this.#source);

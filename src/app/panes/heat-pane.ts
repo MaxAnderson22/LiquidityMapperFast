@@ -1004,7 +1004,7 @@ export class HeatPane {
   #trace = new TraceIndex();
   #secondsRuns: { key: string; runs: number[][] } | null = null;
 
-  constructor(host: HTMLElement, private store: Store, private hub: Hub, private kernels: Kernels) {
+  constructor(host: HTMLElement, private store: Store, private hub: Hub, private kernels: Kernels, private depthHistoryPaused = false) {
     this.root.className = 'pane heat';
     this.#pulse.className = 'pulse';
     this.#dustCanvas.className = 'dust';
@@ -1034,6 +1034,7 @@ export class HeatPane {
     // WebGL2, or a 2D canvas where the browser gives none; the 2D picture may need a fresh element in the canvas's place, so the pane takes the renderer's.
     this.gl = heatRenderer(this.#glCanvas);
     this.#glCanvas = this.gl.canvas;
+    if (this.depthHistoryPaused) this.#glCanvas.style.display = 'none';
     // A 2D picture the browser discarded comes back empty: draw it again at once rather than at the next change (review r14).
     this.#glCanvas.addEventListener('contextrestored', () => this.invalidate());
     this.#ctx = this.overlay.getContext('2d')!;
@@ -1760,6 +1761,7 @@ export class HeatPane {
   }
 
   #manageRaster(): void {
+    if (this.depthHistoryPaused) return;
     const v = this.view;
     if (!(v.t1 > v.t0)) return;
     const ids = this.#enabledIds();
@@ -1930,8 +1932,10 @@ export class HeatPane {
     if (marked || (column && state.absorption.mode === 'auto')) { const { ids, thresholds } = this.#absorptionContext(state); this.hub.ensureAbsorption(ids, ids.map(id => thresholds.get(id) ?? null), this.view, state.absorption.sdMinutes, !marked); }
     this.#stepFootprint(state);
     // Under a dominant footprint the heatmap is gone altogether, so there is nothing to draw.
-    this.#syncLut();
-    if (state.layer === 'liquidity' && this.#lodFrame.heatmapOpacity > 0.003) this.gl.draw(this.view, this.#style()); else this.gl.clear();
+    if (!this.depthHistoryPaused) {
+      this.#syncLut();
+      if (state.layer === 'liquidity' && this.#lodFrame.heatmapOpacity > 0.003) this.gl.draw(this.view, this.#style()); else this.gl.clear();
+    }
     this.#drawDust();
     this.#paintOverlay(state);
     // After the overlay: the strip's bars and the bubbles it judges the pointer against are this frame's.
@@ -2658,7 +2662,7 @@ export class HeatPane {
     // above it moves when it comes or goes, with a sample of the dashed line that marks the moment on the map where the scripts have their
     // swatches. Left out of `#legendNeed`, so the corner tools never change their look as a drag brings the line in or out.
     const scriptsH = scriptRows ? scriptRows * lineH + 2 : 0, depthTop = 6 + textH + positionsH + scriptsH, since = this.hub.depthSince();
-    const depth = depthStartShown(since, this.view.t0, this.view.t1) ? this.#depthRow(wide, since, room, dy) : null;
+    const depth = !this.depthHistoryPaused && depthStartShown(since, this.view.t0, this.view.t1) ? this.#depthRow(wide, since, room, dy) : null;
     const depthLines = depth?.lines ?? [], depthW = depth?.width ?? 0;
     ctx.font = '600 12px ui-sans-serif, system-ui, sans-serif';
     const shownTitle = fitText(wide, phone ? `${name}  ${state.timeframe}` : title, room - tailW), titleW = wide(shownTitle);
@@ -3112,6 +3116,7 @@ export class HeatPane {
    * beside the line they moved with every drag and landed among the legend's lines).
    */
   #paintHistoryStart(ctx: CanvasRenderingContext2D, pw: number, ph: number, p: Palette): void {
+    if (this.depthHistoryPaused) return;
     const since = this.hub.depthSince(), v = this.view;
     if (!(since > v.t0 && since < v.t1)) return;
     const x = Math.round(v.xOf(since, pw)) + 0.5;

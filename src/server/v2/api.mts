@@ -16,7 +16,7 @@ import { BTC } from '../../shared/coins.ts';
 import type { OiEvent as OiPushItem } from '../../shared/connector.ts';
 import { TOUCH_HINT_MS } from '../../shared/levels.ts';
 import { COLUMNS_PER_REQUEST } from '../../shared/columns.ts';
-import { DepthRecorder, depthHistoryLimit, COLUMN_MS, COLD_CACHE_BINS, HOT_MS, MERGED_CACHE_BINS, RETENTION_MS, SAMPLE_MS, STALE_MS } from './recorder.mts';
+import { DepthRecorder, depthHistoryLimit, depthHistoryPaused, COLUMN_MS, COLD_CACHE_BINS, HOT_MS, MERGED_CACHE_BINS, RETENTION_MS, SAMPLE_MS, STALE_MS } from './recorder.mts';
 import { SqliteColumnStore } from './store.mts';
 import { encodeColumns, encodeLevels, encodeLt, encodeTape } from './wire.mts';
 import { validHalf } from '../../shared/lt-windows.ts';
@@ -183,7 +183,8 @@ function openRecordings({ dataDir, persist = true }: V2Options, defer: boolean):
   // Each opened on its own clock in the slow log (`open <recording>`): what a constructor reads before its turns begin holds the start.
   const opened = <T,>(name: string, open: () => T): T => { const t0 = performance.now(), made = open(); slow.slice(`open ${name}`, t0); return made; };
   // A day of columns in memory; older ones are read back from the store when a question reaches them, and kept (COLD_COLUMN_BINS).
-  const recorder = opened('depth', () => new DepthRecorder({ store, concentrationLimit: depthHistoryLimit(process.env.HLM_DEPTH_HISTORY), memoryMs: HOT_MS, coldCacheBins: COLD_COLUMN_BINS, mergedCacheBins: MERGED_COLUMN_BINS, defer }));
+  const recorder = opened('depth', () => new DepthRecorder({ store: depthHistoryPaused(process.env.HLM_DEPTH_HISTORY_PAUSED) ? null : store,
+    concentrationLimit: depthHistoryLimit(process.env.HLM_DEPTH_HISTORY), memoryMs: HOT_MS, coldCacheBins: COLD_COLUMN_BINS, mergedCacheBins: MERGED_COLUMN_BINS, defer }));
   const footprint = opened('footprint', () => new FootprintRecorder(db, Date.now, HOT_MS, defer));
   const prints = opened('prints', () => new PrintStream(db, Date.now, defer));
   /** Liquidations from the venues that publish them (shared/liquidations.ts). */
@@ -451,7 +452,7 @@ export function attachV2(app: App, options: V2Options, recordings: V2Recordings 
     // A book can leave the map without any update: it passes the staleness cutoff. That is a change like any other (the last one leaving
     // is an empty frame), or a client would draw liquidity that is no longer there while the heartbeats go on.
     if (members !== lastMembers) { lastMembers = members; levelsDirty = true; }
-    if (now - lastSample >= SAMPLE_MS) { lastSample = now; recorder.sample(books, now); }
+    if (!depthHistoryPaused(process.env.HLM_DEPTH_HISTORY_PAUSED) && now - lastSample >= SAMPLE_MS) { lastSample = now; recorder.sample(books, now); }
     const trades = unrecorded(app.state.trades ?? []);
     for (const trade of trades) { const venue = (trade as { venue?: unknown }).venue; if (typeof venue === 'string' && venue) feedVenue.set(String(trade.instrumentId), venue); }
     const sources = tradeSources(now);
@@ -474,7 +475,7 @@ export function attachV2(app: App, options: V2Options, recordings: V2Recordings 
         slow.slice(`flush ${name}`, t0);
       }
     }
-    if (now - lastPrune >= 3_600_000) { lastPrune = now; const t0 = performance.now(); recorder.prune(now); slow.slice('prune depth', t0); }
+    if (!depthHistoryPaused(process.env.HLM_DEPTH_HISTORY_PAUSED) && now - lastPrune >= 3_600_000) { lastPrune = now; const t0 = performance.now(); recorder.prune(now); slow.slice('prune depth', t0); }
     const fresh = prints.takeFresh(), found = absorption.takeFresh(), forced = liquidations.takeFresh();
     // Taken whether or not anyone listens, so the changed seconds do not pile up while nobody is connected.
     const flowItems = now - lastFlowPush >= FLOW_SEC ? flow.take() : [];

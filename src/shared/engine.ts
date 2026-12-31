@@ -97,6 +97,8 @@ export interface EngineOptions {
   depthMemoryMs?: number;
   /** Optional recording policy for BTC/ETH/SOL only; no effect on books, trades or other analytics. */
   depthConcentrationLimit?: number;
+  /** Suspend only recorded depth; live books and independent trade recorders continue. */
+  depthHistoryPaused?: boolean;
   /**
    * Grid steps for books the recordings hold nothing of (the recorded history's, app/browser/history-import.ts): such a book records on
    * the history's grid from its first minute, so the history it is shown with lies on its grid. A book the recordings hold keeps the step
@@ -263,6 +265,7 @@ export class Engine {
   readonly #retentionMs: number;
   readonly #depthMemoryMs: number;
   readonly #depthConcentrationLimit: number;
+  readonly #depthHistoryPaused: boolean;
   /** When Binance was last asked (it is polled every 5 s). */
   readonly #oiAsked = new Map<string, number>();
   /** The newest minute whose close each venue read once a minute was asked for (`closeRead`, oi-close.ts). */
@@ -279,10 +282,11 @@ export class Engine {
   #timer: ReturnType<typeof setInterval> | null = null;
   #hydration: ReturnType<typeof setTimeout> | null = null;
 
-  constructor({ coin = BTC, tier = coin.tier, venues = browserVenues(coin), now = Date.now, get = webGet, ping = defaultPing, columns = null, footprint = null, prints = null, flow = null, absorption = null, coverage = null, liquidations = null, oi = null, retentionMs = BROWSER_RETENTION_MS, depthMemoryMs = retentionMs, depthConcentrationLimit = 0, historyFetch = webHistoryFetch, recoveryBudget = RECOVERY_BUDGET, gridSteps, deferred = false }: EngineOptions = {}) {
+  constructor({ coin = BTC, tier = coin.tier, venues = browserVenues(coin), now = Date.now, get = webGet, ping = defaultPing, columns = null, footprint = null, prints = null, flow = null, absorption = null, coverage = null, liquidations = null, oi = null, retentionMs = BROWSER_RETENTION_MS, depthMemoryMs = retentionMs, depthConcentrationLimit = 0, depthHistoryPaused = false, historyFetch = webHistoryFetch, recoveryBudget = RECOVERY_BUDGET, gridSteps, deferred = false }: EngineOptions = {}) {
     this.#retentionMs = retentionMs;
     this.#depthMemoryMs = depthMemoryMs;
     this.#depthConcentrationLimit = ['BTC', 'ETH', 'SOL'].includes(coin.coin) ? depthConcentrationLimit : 0;
+    this.#depthHistoryPaused = depthHistoryPaused;
     this.#coin = coin; this.#venues = venues; this.#now = now; this.#get = get; this.#ping = ping; this.#historyFetch = historyFetch; this.#recoveryBudget = recoveryBudget;
     // A coin that trades less than BTC keeps smaller trades, groups and map cells (shared/coins.ts SCALES); BTC's are 1.
     this.#scale = SCALES[tier] ?? 1;
@@ -297,7 +301,7 @@ export class Engine {
   #build({ columns, footprint, prints, flow, absorption, coverage, liquidations, oi }: EngineStores, gridSteps?: ReadonlyMap<string, number>): void {
     const now = this.#clock, retentionMs = this.#retentionMs, scale = this.#scale;
     // A page keeps far fewer merged windows than a server (about 6 MB at most): it holds a day, and it may be a phone.
-    this.recorder = new DepthRecorder({ store: columns, now, retentionMs, memoryMs: this.#depthMemoryMs, concentrationLimit: this.#depthConcentrationLimit, minBinUsd: MIN_BIN_USD * scale, mergedCacheBins: 500_000, ...(gridSteps?.size ? { steps: new Map(gridSteps) } : {}) });
+    this.recorder = new DepthRecorder({ store: this.#depthHistoryPaused ? null : columns, now, retentionMs, memoryMs: this.#depthMemoryMs, concentrationLimit: this.#depthConcentrationLimit, minBinUsd: MIN_BIN_USD * scale, mergedCacheBins: 500_000, ...(gridSteps?.size ? { steps: new Map(gridSteps) } : {}) });
     this.footprints = new FootprintRecorder(footprint, now, retentionMs, scale);
     this.printStream = new PrintStream(prints, now, retentionMs, PRINT_FLOOR_USD * scale);
     // Minutes kept from before the footprint kept its lists of large orders get them from the prints kept beside them (a day at most, in
@@ -507,11 +511,11 @@ export class Engine {
       note?.passes.push([run.book.instrumentId, live, last]);
     }
     // A pass with no book yet must not use up the sample interval, or the first real sample waits five seconds.
-    if (books.length && now - this.#lastSample >= SAMPLE_MS) { this.#lastSample = now; this.recorder.sample(books, now); this.#previewSample(books, now); if (note) note.books = books; }
+    if (!this.#depthHistoryPaused && books.length && now - this.#lastSample >= SAMPLE_MS) { this.#lastSample = now; this.recorder.sample(books, now); this.#previewSample(books, now); if (note) note.books = books; }
     if (note) this.#note(note);
     if (now - this.#lastFlush >= FLUSH_MS) { this.#lastFlush = now; this.footprints.flush(); this.printStream.flush(); this.liquidationStream.flush(); this.flows.flush(); this.absorption.flush(); this.tradeCoverage.flush(); }
     if (now - this.#lastFlowPush >= FLOW_SEC) { this.#lastFlowPush = now; const items = this.flows.take(); if (items.length) this.onFlow(items); }
-    if (now - this.#lastPrune >= PRUNE_MS) { this.#lastPrune = now; this.recorder.prune(now); }
+    if (!this.#depthHistoryPaused && now - this.#lastPrune >= PRUNE_MS) { this.#lastPrune = now; this.recorder.prune(now); }
     this.#pollOi(now);
     this.#probe(now);
     this.#takeOrders(false);

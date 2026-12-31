@@ -91,6 +91,9 @@ export function accumulateSide(side: SideLevels, step: number, into: Map<number,
 export const MIN_BIN_USD = 10_000;
 export const KEEP_ALWAYS = 300;
 
+/** Independent opt-in: keep HLM_DEPTH_HISTORY (detailed/concentrations) for reactivation. */
+export const depthHistoryPaused = (value: string | undefined): boolean => value === '1';
+
 /** Explicit server opt-in; the browser and existing installations keep their detailed recordings. */
 export function depthHistoryLimit(mode: string | undefined, coin = 'BTC'): number {
   if (!['BTC', 'ETH', 'SOL'].includes(coin)) return 0;

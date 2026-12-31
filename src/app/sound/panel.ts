@@ -57,7 +57,7 @@ function soundLogText(e: SoundLogEntry): string {
 }
 
 /** Contents of the Sounds panel: a master switch, volume, which trades count, the size tiers (each with a Test), liquidation tiers and the candle chime. */
-export function buildSoundPanel(store: Store, sounds: Sounds, rerender: () => void, tools: HTMLElement, body: HTMLElement, alerts: Alerts | null = null): void {
+export function buildSoundPanel(store: Store, sounds: Sounds, rerender: () => void, tools: HTMLElement, body: HTMLElement, alerts: Alerts | null = null, depthHistoryPaused = false): void {
   const s = store.state.sounds;
   const set = (change: Partial<SoundSettings>): void => { store.set({ sounds: readSounds({ ...store.state.sounds, ...change }) }); rerender(); };
   const setTier = (id: string, change: Partial<SoundSettings['tiers'][number]>): void => set({ tiers: store.state.sounds.tiers.map(t => t.id === id ? { ...t, ...change } : t) });
@@ -92,7 +92,7 @@ export function buildSoundPanel(store: Store, sounds: Sounds, rerender: () => vo
 
   body.append(heading(t('Candles')));
   body.append(switchRow(t('Chime on unusual volume'), t('One soft chime when a candle closes with unusually large volume (the sensitivity is set in Highlights).'), s.barChime, barChime => set({ barChime })));
-  if (alerts) panelSounds(store, s.panels, alerts, sounds, set, body, rerender);
+  if (alerts) panelSounds(store, s.panels, alerts, sounds, set, body, rerender, depthHistoryPaused);
 }
 
 /** The panel sounds that can also be switched on in the pane they are about. */
@@ -136,7 +136,7 @@ export function burstSizeRows(store: Store, onChange: () => void = () => {}): HT
  * another screen for; a level or a trend that is on screen all the time is not. Each is off until chosen, has its own cool-down, and the
  * four loudest moments in ten seconds are all that can sound.
  */
-function panelSounds(store: Store, p: PanelSounds, alerts: Alerts, sounds: Sounds, set: (change: Partial<SoundSettings>) => void, body: HTMLElement, rerender: () => void): void {
+function panelSounds(store: Store, p: PanelSounds, alerts: Alerts, sounds: Sounds, set: (change: Partial<SoundSettings>) => void, body: HTMLElement, rerender: () => void, depthHistoryPaused: boolean): void {
   const change = <K extends keyof PanelSounds>(panel: K, patch: Partial<PanelSounds[K]>): void => set({ panels: { ...store.state.sounds.panels, [panel]: { ...store.state.sounds.panels[panel], ...patch } } });
   const tests = (kind: Parameters<Alerts['test']>[0], both = true): HTMLElement => el('div', { class: 'tier-test' },
     ...(both ? [button(t('Buy'), () => alerts.test(kind, 'buy'), t('Hear this sound for buying'), 'tier-buy'), button(t('Sell'), () => alerts.test(kind, 'sell'), t('Hear this sound for selling'), 'tier-sell')] : [button(t('Test'), () => alerts.test(kind, null), t('Hear this sound'))]));
@@ -161,8 +161,8 @@ function panelSounds(store: Store, p: PanelSounds, alerts: Alerts, sounds: Sound
 
   const depth = p.depthPane, state = alerts.depthState;
   // Both order-book sounds count the books the two panes add up (book-markets.ts): said where that is not the venues switched on.
-  const venues = (): HTMLElement[] => store.state.bookMarkets === 'all' ? [] : [note(t('It counts the books chosen under Venues in the Depth and Liquidity Tracker panes, whatever the venue chips say.'))];
-  body.append(heading(t('Depth pane')),
+  const venues = (): HTMLElement[] => store.state.bookMarkets === 'all' ? [] : [note(depthHistoryPaused ? t('It counts the selected live books, whatever the venue chips say.') : t('It counts the books chosen under Venues in the Depth and Liquidity Tracker panes, whatever the venue chips say.'))];
+  if (!depthHistoryPaused) body.append(heading(t('Depth pane')),
     panelSwitchRow(store, 'depthPane', () => rerender()),
     selectRow(t('Range'), t("Bids and asks within this distance of the price are added up, as the Depth pane's Range does."), DEPTH_RANGES.map(r => [String(r), `${Math.round(r * 1_000) / 10}%`] as [string, string]), String(depth.range), v => change('depthPane', { range: Number(v) })),
     numberRow(t('Percentile'), t('How rare the balance must be: at 99, only one recorded minute in a hundred of the hours before went further.'), { min: 90, max: 99.9, step: 0.5, value: depth.pct }, pct => change('depthPane', { pct })),
@@ -171,7 +171,7 @@ function panelSounds(store: Store, p: PanelSounds, alerts: Alerts, sounds: Sound
     ...(state ? [note(state.loading || state.minutes < DEPTH_MIN_BASELINE ? t('Loading the recording: {n} min so far', { n: String(state.minutes) }) : t('Judging each minute against {n} min of recording', { n: String(state.minutes) }))] : []),
     tests('depth-extreme'));
 
-  body.append(heading(t('Liquidity Tracker')),
+  body.append(heading(depthHistoryPaused ? t('Order book') : t('Liquidity Tracker')),
     panelSwitchRow(store, 'depth', () => rerender()),
     ...venues(),
     numberRow(t('Tips at (%)'), t('(bids - asks) / (bids + asks), in percent.'), { min: 30, max: 95, step: 5, value: p.depth.pct }, pct => change('depth', { pct })),

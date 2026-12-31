@@ -187,6 +187,7 @@ async function main(): Promise<void> {
   // Binance's market-data hosts where its usual ones refuse this visitor's country (shared/binance-routes.ts; the server never moves).
   useBinanceRoutes();
   const params = new URLSearchParams(location.search);
+  const depthHistoryPaused = params.get('depthHistory') === 'paused';
   // The coin first: everything after it is built for that coin (BTC needs no list, so a BTC page does not wait for one).
   const choice = await chooseCoin(params);
   // The person's own themes before the saved settings are read: a saved theme of their own must be one the page knows.
@@ -208,6 +209,10 @@ async function main(): Promise<void> {
   const kernels = await loadKernels();
   keepCoinRecordings();
   const source = await chooseSource(params, choice, store.state.phoneHistory);
+  if (depthHistoryPaused) {
+    source.columns = async () => { throw new Error('Histórico de profundidade temporariamente suspenso'); };
+    source.ltLane = async () => { throw new Error('Histórico de profundidade temporariamente suspenso'); };
+  }
   const hub = new Hub(store, source, { paced: true });
   // A membership's older history: the source answers from weeks back (archive/chart-history.ts).
   const older = hub.older = plusTiers() && choice.coin.coin === 'BTC' && dataBase('BTC') ? new ChartHistory(source, { base: dataBase('BTC'), pass: () => plusEnt() >= PLUS_ENT ? plus().pass() : null, gone: () => plusEnt() < PLUS_ENT && plus().state !== 'checking', phone: memoryClass(isHandheldPhone(), isTablet()) !== 'desktop' }) : null;
@@ -217,7 +222,7 @@ async function main(): Promise<void> {
   // The browser tab says the price: in its title, and its icon is the candle under way (GitHub issue #7).
   new TabTitle(store);
 
-  const toolbar = new Toolbar(store, source.venues);
+  const toolbar = new Toolbar(store, source.venues, depthHistoryPaused);
   toolbar.flow = hub.flow;
   toolbar.sourceKind = source.kind === 'server' ? 'server' : 'browser';
   const main = document.createElement('main');
@@ -242,10 +247,10 @@ async function main(): Promise<void> {
   toolbar.hostStatusControls(statusbar.controls, statusbar.notices, [runLocal.root, connectAi.root]);
   toolbar.setCollapsed(store.state.barCollapsed);
   source.venues.watch?.(entries => statusbar.setVenues(entries));
-  const showStatus = (): void => statusbar.update(store.state, hub.recordedSince, source.kind === 'server' ? 'server' : source.saving?.(Date.now()) ?? 'starting');
+  const showStatus = (): void => statusbar.update(store.state, hub.recordedSince, source.kind === 'server' ? 'server' : source.saving?.(Date.now()) ?? 'starting', Date.now(), depthHistoryPaused);
   window.setInterval(showStatus, 1000);
 
-  const heat = new HeatPane(chart, store, hub, kernels);
+  const heat = new HeatPane(chart, store, hub, kernels, depthHistoryPaused);
   // The frame-rate meter at the status bar's left end; its lamp says how the map draws (WebGL2, none, or WebGL2 that could not draw it).
   const meter = new FpsMeter(store);
   statusbar.placeMeter(meter.root);
@@ -288,7 +293,7 @@ async function main(): Promise<void> {
   const bars = new BarStatsPane(chart, store, heat.view, heat, hub, liqDays);
   // Flow history: liquidations, open interest's change and market orders by size per candle, the unusual ones standing out (Karl, 2026-11-20).
   const sizes = new SizeHistoryPane(chart, store, heat.view, heat, hub, liqDays);
-  const depth = new DepthPane(chart, store, heat.view, hub);
+  const depth = new DepthPane(chart, store, heat.view, hub, undefined, depthHistoryPaused);
   // The Depth panes beyond the first (depth-copies.ts), by number, and the record each was last drawn from (a record is replaced when it changes).
   const depthCopies = new Map<number, DepthPane>(), copyRecords = new Map<number, DepthCopy>();
   /** Every Depth pane on the page: the first, then the copies. */
@@ -563,7 +568,7 @@ async function main(): Promise<void> {
   // the liquidation levels' snapshots in force.
   const depthSummary = new DepthRangeSummary();
   range.useProvider({
-    pane: 'depth', title: () => t('Depth'), shown: () => firstDepthShown(store.state, isPhone()), barMs: () => 60_000,
+    pane: 'depth', title: () => t('Depth'), shown: () => (!depthHistoryPaused || depth.setup.source() === 'liq') && firstDepthShown(store.state, isPhone()), barMs: () => 60_000,
     lines: (sel, shown) => depthSummary.lines(sel, depth.rangeHeld, shown, depth.rangeKey(store.state), pageNow(), store.state.timeZone,
       depth.setup.source() === 'liq' ? depth.rangeEmpty(currentCoin().coin) : noVenue(store.state), replaying()),
   });
@@ -590,14 +595,14 @@ async function main(): Promise<void> {
         copyRecords.set(n, record); continue;
       }
       changed = true;
-      const id = depthCopyId(n), pane = new DepthPane(chart, store, heat.view, hub, copyDepthSetup(store, n));
+      const id = depthCopyId(n), pane = new DepthPane(chart, store, heat.view, hub, copyDepthSetup(store, n), depthHistoryPaused);
       depthCopies.set(n, pane); copyRecords.set(n, record);
       pane.setPalette(store.state.theme);
       pane.useTimeGestures(heat.timeGestures(), (x, width, e) => heat.timeWheel(x, width, e));
       pane.useRange(range);
       const summary = new DepthRangeSummary();
       range.useProvider({
-        pane: id, title: () => pane.title, shown: () => store.state.show.depth && !isPhone() && depthCopies.has(n), barMs: () => 60_000,
+        pane: id, title: () => pane.title, shown: () => (!depthHistoryPaused || pane.setup.source() === 'liq') && store.state.show.depth && !isPhone() && depthCopies.has(n), barMs: () => 60_000,
         lines: (sel, shown) => summary.lines(sel, pane.rangeHeld, shown, pane.rangeKey(store.state), pageNow(), store.state.timeZone,
           pane.setup.source() === 'liq' ? pane.rangeEmpty(currentCoin().coin) : noVenue(store.state), replaying()),
       });
@@ -623,7 +628,7 @@ async function main(): Promise<void> {
   toolbar.goTo = {
     replay: t => replayBar.start(t),
     centre: () => (heat.view.t0 + heat.view.t1) / 2,
-    earliest: () => ({ depth: hub.depthSince() > 0 ? hub.depthSince() : null, candles: store.state.candles[0]?.[0] ?? null, plus: hub.older && plusEnt() >= PLUS_ENT ? PLUS_LEVELS_FROM : null }),
+    earliest: () => ({ depth: !depthHistoryPaused && hub.depthSince() > 0 ? hub.depthSince() : null, candles: store.state.candles[0]?.[0] ?? null, plus: hub.older && plusEnt() >= PLUS_ENT ? PLUS_LEVELS_FROM : null }),
     go: t => heat.goTo(t),
     live: () => { if (replaying()) replayBar.stop(); else toolbar.onRecenter(); },
   };
@@ -642,7 +647,7 @@ async function main(): Promise<void> {
   // The depth sound's baseline (hours of minute columns, read as the page opens) waits for the map's first columns, or 15 s where the map draws
   // none (a phone's Tape): read beside them, its hours held the server and the page's connections and the map came seconds later.
   const mapFirst = Promise.race([hub.columnsArrived, new Promise<void>(resolve => setTimeout(resolve, 15_000))]);
-  const alerts = new Alerts(store, hub.flow, sounds.engine, Date.now, (ids, from) => { void hub.ensureFlow(ids, from); }, (ids, from, to) => mapFirst.then(() => hub.source.columns(ids, from, to, 60_000)));
+  const alerts = new Alerts(store, hub.flow, sounds.engine, Date.now, (ids, from) => { void hub.ensureFlow(ids, from); }, depthHistoryPaused ? undefined : (ids, from, to) => mapFirst.then(() => hub.source.columns(ids, from, to, 60_000)));
   toolbar.attachAlerts(alerts); alerts.start();
   liquichartBridge.attachSoundTests(sounds, alerts);
   // Notify (notify/): the alerts as a pop-up on this computer and as messages to a phone, sent by this tab while it holds the coin's role.
@@ -913,12 +918,12 @@ async function main(): Promise<void> {
     gutters();
     // Every pane under the map follows its switch, by the layouts' own map of them: the Funding pane, left out of a list written out by
     // hand here, showed for everyone whatever its switch said (2026-11-07). The Scripts pane is there only for scripts drawn in rows.
-    for (const p of strip) { const key = PANE_SHOW_KEY[p.id]; if (key && p.id !== 'script') p.root.hidden = !s.show[key]; }
+    for (const p of strip) { const key = PANE_SHOW_KEY[p.id]; if (key && p.id !== 'script') p.root.hidden = !s.show[key] || (depthHistoryPaused && (key === 'lt' || (key === 'depth' && depth.setup.source() !== 'liq'))); }
     // The Depth panes (depth-copies.ts): all follow the Depth switch; the first, shown by it above, is left out once closed while copies are left,
     // and on a phone, whose Depth tab shows one pane, only the first is there.
     const depthIds = depthPanes(s.depthFirst, s.depthCopies);
     if (!isPhone() && !depthIds.includes('depth')) depth.root.hidden = true;
-    for (const [n, pane] of depthCopies) pane.root.hidden = !s.show.depth || isPhone() || !depthIds.includes(depthCopyId(n));
+    for (const [n, pane] of depthCopies) pane.root.hidden = (depthHistoryPaused && pane.setup.source() !== 'liq') || !s.show.depth || isPhone() || !depthIds.includes(depthCopyId(n));
     script.root.hidden = !scriptRows(s);
     // The positions' pane stands while its layer is on, on a desktop (positions/switch.ts), once it has joined the layout.
     if (positions && positionsPane && positionsJoined) positionsPane.root.hidden = !positions.shown;
@@ -933,7 +938,7 @@ async function main(): Promise<void> {
     // The Liq tab is there while Liquidation levels are on and have an address to be read from; a phone opens on it where they are there for
     // the coin on screen (BTC only for now), else on the Tape.
     const liqOn = s.liqLevels.on && !!liqLevelsUrl();
-    dock.sync({ ...s.show, script: scriptRows(s), liq: liqOn, liqHere: liqOn && currentCoin().coin === BTC.coin });
+    dock.sync({ ...s.show, depth: s.show.depth && (!depthHistoryPaused || depth.setup.source() === 'liq'), lt: !depthHistoryPaused && s.show.lt, script: scriptRows(s), liq: liqOn, liqHere: liqOn && currentCoin().coin === BTC.coin });
   };
   script.onRowsChanged = () => layout();
 
@@ -967,7 +972,7 @@ async function main(): Promise<void> {
     const copiesCame = changed.has('depthCopies') && syncDepthCopies();
     // A Depth pane come or gone (the first closed beside a copy too): an open Range summary of it is read again, or gives way to the map's.
     if (copiesCame || changed.has('depthFirst')) range.refreshHeld();
-    if (changed.has('show') || changed.has('liqLevels') || copiesCame || changed.has('depthFirst')) layout(); else if (changed.has('traded')) { gutters(); arrange.refit(); }
+    if (changed.has('show') || changed.has('liqLevels') || changed.has('depthSource') || copiesCame || changed.has('depthFirst')) layout(); else if (changed.has('traded')) { gutters(); arrange.refit(); }
     // The map's own columns change with the market too (the liquidation column is BTC's, the price axis as wide as its prices).
     if (changed.has('marketId')) arrange.refit();
     if (changed.has('mark') || changed.has('liqLevels')) liq.invalidate();

@@ -149,12 +149,12 @@ export class StatusBar {
 
   setVenues(entries: readonly VenueEntry[]): void { this.#entries = entries; }
 
-  update(state: Pick<AppState, 'status' | 'connected' | 'mark' | 'marketId'>, recordedSince: number, saving: SavingState, now: number = Date.now()): void {
+  update(state: Pick<AppState, 'status' | 'connected' | 'mark' | 'marketId'>, recordedSince: number, saving: SavingState, now: number = Date.now(), depthHistoryPaused = false): void {
     const info = statusInfo(state, this.#entries, recordedSince, this.kind, now, saving);
     this.#set(this.#connection, info.connection.text, info.connection.state, t('Connection to the data source: live when frames are arriving.'));
     this.#set(this.#venues, info.venues?.text ?? '', info.venues?.state ?? '', info.venues?.tip ?? '');
     this.#set(this.#mark, info.mark?.text ?? '', info.mark?.stale ? 'stale' : '', info.mark?.tip ?? '');
-    this.#set(this.#recording, info.recording ?? '', '', t('The heatmap, flow and footprint are recorded while the page (or the server) is running.'));
+    this.#set(this.#recording, depthHistoryPaused ? '' : info.recording ?? '', '', depthHistoryPaused ? '' : t('The heatmap, flow and footprint are recorded while the page (or the server) is running.'));
     this.#set(this.#saving, info.saving?.text ?? '', info.saving?.state ?? '', info.saving?.tip ?? '');
     this.#set(this.#source, t('Data: {source}', { source: info.source }), '', this.kind === 'server' ? t('The page reads the local server and its recorded history.') : t('The page reads the exchanges itself, in a worker, and records in this browser.'));
   }

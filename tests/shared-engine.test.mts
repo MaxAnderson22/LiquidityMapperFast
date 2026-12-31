@@ -5,7 +5,7 @@ import { Engine, oiFetchRange, packColumns, type EngineTick, type OiReading, typ
 import type { BrowserVenue } from '../src/shared/venues.ts';
 import type { ValuedBook } from '../src/shared/levels.ts';
 import type { Print } from '../src/shared/prints.ts';
-import { SAMPLE_MS } from '../src/shared/recorder.ts';
+import { SAMPLE_MS, depthHistoryPaused } from '../src/shared/recorder.ts';
 import type { FlowUpdate } from '../src/shared/flow.ts';
 
 /** A connector with no socket: the test says when it is live and what its book holds. */
@@ -34,6 +34,24 @@ function setup(ids = ['binance', 'bybit'], options: Partial<ConstructorParameter
   return { engine, fakes, venues };
 }
 const settle = () => new Promise<void>(resolve => setImmediate(resolve));
+
+test('paused depth keeps live books and trades without loading or saving depth', () => {
+  let loads = 0, saves = 0, prunes = 0;
+  const columns = { load: () => { loads++; return []; }, save: () => { saves++; }, prune: () => { prunes++; } };
+  const { engine, fakes } = setup(['binance'], { columns, depthHistoryPaused: true });
+  assert.equal(depthHistoryPaused('1'), true);
+  assert.equal(depthHistoryPaused(undefined), false);
+  engine.select(['binance']);
+  const book = fakes.get('binance')!; book.book(100, 101);
+  const live: ValuedBook[][] = []; engine.onLevels = levels => live.push(levels);
+  const now = Date.now(); engine.step(now);
+  book.trade({ tradeId: 'paused-trade' });
+  engine.step(now + 120_000);
+  assert.ok(live.length > 0);
+  assert.equal(loads, 0); assert.equal(saves, 0); assert.equal(prunes, 0);
+  assert.equal(engine.recorder.columns.size, 0);
+  engine.stop();
+});
 
 test('select starts the wanted venues, stops the others and lists every venue with its state', () => {
   const { engine, fakes } = setup();

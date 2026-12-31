@@ -482,7 +482,7 @@ export class Toolbar {
     this.#scripts.dataset.tip = note === 'error' ? `${HELP.script.tip} ${t('“{name}” stopped with an error: open Scripts to see it.', { name })}` : note === 'running' ? `${HELP.script.tip} ${t('running…')}` : HELP.script.tip;
   }
 
-  constructor(private store: Store, private venueControl: VenueControl) {
+  constructor(private store: Store, private venueControl: VenueControl, private depthHistoryPaused = false) {
     // Whether a press is under way, for a refresh of the open panel that waits for one to end (`refreshOpenPanel`).
     window.addEventListener('pointerdown', () => { this.#pressing = true; }, true);
     for (const end of ['pointerup', 'pointercancel'] as const) window.addEventListener(end, () => { this.#pressing = false; }, true);
@@ -531,12 +531,13 @@ export class Toolbar {
       this.#layer.append(option);
     }
     this.#layer.onchange = () => this.store.set({ layer: this.#layer.value as Layer });
-    for (const [key, label] of PANE_TOGGLES) {
-      const button = el('button', { textContent: label, tip: HELP[key as HelpId].tip, onclick: () => {
-        const on = !this.store.state.show[key];
+    for (const [key, label] of PANE_TOGGLES.filter(([key]) => !this.depthHistoryPaused || (key !== 'lt' && (key !== 'depth' || !!liqLevelsUrl())))) {
+      const levelsOnly = this.depthHistoryPaused && key === 'depth';
+      const button = el('button', { textContent: levelsOnly ? t('Liq levels') : label, tip: levelsOnly ? t('Liquidation levels') : HELP[key as HelpId].tip, onclick: () => {
+        const on = levelsOnly ? !(this.store.state.show.depth && this.store.state.depthSource === 'liq') : !this.store.state.show[key];
         // Depth switched on brings every Depth pane back, the first too where it was closed beside a copy (depth-copies.ts): the switch is
         // the way back to it, as it is to a pane closed alone.
-        this.store.set({ show: { ...this.store.state.show, [key]: on }, ...(key === 'depth' && on ? { depthFirst: true } : {}) });
+        this.store.set({ show: { ...this.store.state.show, [key]: on }, ...(key === 'depth' && on ? { depthFirst: true } : {}), ...(levelsOnly && on ? { depthSource: 'liq' as const } : {}) });
         // Flow history sits under the map on a phone's Map tab, which the page opens as it is switched on (main.ts): Settings closes so that
         // it is seen at once.
         if (key === 'sizes' && on && isPhone()) this.#sheet?.close();
@@ -599,7 +600,7 @@ export class Toolbar {
     for (const [value, label] of SCOPE_OPTIONS) this.#scope.append(el('button', { textContent: label, onclick: () => this.store.set({ scope: value }) }));
     this.#alertKeys.sound.onclick = () => {
       const sounds = this.#sounds; if (!sounds) return;
-      const build = (tools: HTMLElement, body: HTMLElement): void => { tools.append(helpButton('sounds')); buildSoundPanel(this.store, sounds, () => this.#soundPanel?.render(build), tools, body, this.#alerts); };
+      const build = (tools: HTMLElement, body: HTMLElement): void => { tools.append(helpButton('sounds')); buildSoundPanel(this.store, sounds, () => this.#soundPanel?.render(build), tools, body, this.#alerts, this.depthHistoryPaused); };
       this.#soundPanel = this.#track(togglePanel(this.#alertKeys.sound, { title: t('Sounds'), width: 420, align: 'left', onClose: () => { this.#soundPanel = null; } }, build), build);
     };
     this.#soundButton.onclick = () => {
@@ -988,7 +989,7 @@ export class Toolbar {
       this.#decks = [
         deck('market', t('Market'), [this.#coin, this.#market], [this.#scope, this.#venuesButton!]),
         deck('time', t('Time'), [this.#timeframes], inCorner ? [] : [this.#recenter]),
-        deck('heat', t('Heatmap'), [this.#source, ...(LAYER_CHOICE ? [this.#layer] : []), this.#heat.style], [this.#heatSplit]),
+        ...(!this.depthHistoryPaused ? [deck('heat', t('Heatmap'), [this.#source, ...(LAYER_CHOICE ? [this.#layer] : []), this.#heat.style], [this.#heatSplit])] : []),
         deck('panels', t('Panels'), [this.#toggles]),
         // The Range tool is the map corner's Select when the map holds its tools (Karl, 2026-10-27: the deck's Range was the same button twice).
         deck('chart', t('Chart'), [sp.footprint, sp.trades, sp.liquidations, ...(liqLevelsUrl() ? [sp.liqLevels] : []), ...(this.#positions ? [this.#positions] : []), sp.absorption], [sp.traded, sp.tpo, sp.keyLevels, sp.vwap, this.#scriptsSplit, ...(inCorner ? [] : [this.#range])]),
@@ -1148,10 +1149,10 @@ export class Toolbar {
         section(t('Chart'), [el('div', { class: 'sheet-tiles' }, ...(['footprint', 'trades', 'liquidations', ...(liqLevelsUrl() ? ['liqLevels'] as const : [])] as const).map(f => this.#splits![f]), ...(this.#positions && !isPhone() ? [this.#positions] : []), ...(['absorption', 'traded', 'tpo', 'keyLevels', 'vwap'] as const).map(f => this.#splits![f]), this.#scriptsSplit)]),
         // Only a phone has the Tape tab; a touch tablet keeps the desktop's panes and gets this sheet without it.
         ...(this.tapeFields && isPhone() ? [section(t('Tape'), this.tapeFields().map(([label, control]) => field(label, control)), helpButton('candlePane'))] : []),
-        section(t('Heatmap'), [
+        ...(!this.depthHistoryPaused ? [section(t('Heatmap'), [
           ...(LAYER_CHOICE ? [field(t('Layer'), this.#layer)] : []), field(t('Source'), this.#source), field(t('Colours'), this.#heat.style),
           field(t('Contrast'), this.#heatScale, true), field(t('Colour range'), this.#heat.auto), field(t('Smoothing'), this.#heat.smooth),
-          field(t('Colour scale'), this.#heat.scale), litRow], helpButton('heatmap')),
+          field(t('Colour scale'), this.#heat.scale), litRow], helpButton('heatmap'))] : []),
         section(t('Venues'), [field(t('Market'), this.#market, true), field(t('Markets'), this.#scope, true), el('div', { class: 'sheet-chips' }, this.#chips, this.#blocked)], this.#venuesButton!),
         section(t('Alerts'), [el('div', { class: 'sheet-tiles' }, this.#alertSplits!.highlights, this.#alertSplits!.sound, this.#alertSplits!.notify),
           field(t('Waves'), el('label', { class: 'switch', tip: t('Waves: the bars and panels around the chart turn to glass; large orders and large flow changes light it and send waves across the screen') }, this.#glassSwitch, el('i'))),
@@ -1198,7 +1199,10 @@ export class Toolbar {
         : t('The price is hidden, so the heatmap and the trade bubbles show with nothing on top. Click to draw it again as candles, outline candles, OHLC bars or a line.'));
     }
     setValue(this.#layer, state.layer);
-    this.#toggleButtons.forEach((b, i) => b.classList.toggle('on', state.show[PANE_TOGGLES[i]![0]]));
+    this.#toggleButtons.forEach(b => {
+      const key = b.dataset.pane as keyof AppState['show'];
+      b.classList.toggle('on', !!state.show[key] && !(this.depthHistoryPaused && key === 'depth' && state.depthSource !== 'liq'));
+    });
     lamp(this.#heat.auto, state.heat.auto); lamp(this.#trades, state.show.bubbles); lamp(this.#liquidations, state.liquidations.on); lamp(this.#liqLevels, state.liqLevels.on); lamp(this.#absorption, state.absorption.on); lamp(this.#highlights, state.highlight.on); lamp(this.#traded, state.show.traded); lamp(this.#keyLevels, state.keyLevels.on); lamp(this.#vwap, state.vwap.on); lamp(this.#tpo, state.tpo.on); lamp(this.#scripts, state.show.script); lamp(this.#footprint, state.show.footprint); lamp(this.#range, state.rangeTool || state.range !== null); lamp(this.#rangeCorner, state.rangeTool || state.range !== null);
     if (this.#awake.checked !== state.keepAwake) this.#awake.checked = state.keepAwake;
     if (this.#tabPrice.checked !== state.tabPrice) this.#tabPrice.checked = state.tabPrice;
