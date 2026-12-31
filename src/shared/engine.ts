@@ -95,6 +95,8 @@ export interface EngineOptions {
   retentionMs?: number;
   /** Depth minutes held in memory; older minutes within retention are read from a range-capable store. */
   depthMemoryMs?: number;
+  /** Optional recording policy for BTC/ETH/SOL only; no effect on books, trades or other analytics. */
+  depthConcentrationLimit?: number;
   /**
    * Grid steps for books the recordings hold nothing of (the recorded history's, app/browser/history-import.ts): such a book records on
    * the history's grid from its first minute, so the history it is shown with lies on its grid. A book the recordings hold keeps the step
@@ -260,6 +262,7 @@ export class Engine {
   #oiStore: OiStore | null = null;
   readonly #retentionMs: number;
   readonly #depthMemoryMs: number;
+  readonly #depthConcentrationLimit: number;
   /** When Binance was last asked (it is polled every 5 s). */
   readonly #oiAsked = new Map<string, number>();
   /** The newest minute whose close each venue read once a minute was asked for (`closeRead`, oi-close.ts). */
@@ -276,9 +279,10 @@ export class Engine {
   #timer: ReturnType<typeof setInterval> | null = null;
   #hydration: ReturnType<typeof setTimeout> | null = null;
 
-  constructor({ coin = BTC, tier = coin.tier, venues = browserVenues(coin), now = Date.now, get = webGet, ping = defaultPing, columns = null, footprint = null, prints = null, flow = null, absorption = null, coverage = null, liquidations = null, oi = null, retentionMs = BROWSER_RETENTION_MS, depthMemoryMs = retentionMs, historyFetch = webHistoryFetch, recoveryBudget = RECOVERY_BUDGET, gridSteps, deferred = false }: EngineOptions = {}) {
+  constructor({ coin = BTC, tier = coin.tier, venues = browserVenues(coin), now = Date.now, get = webGet, ping = defaultPing, columns = null, footprint = null, prints = null, flow = null, absorption = null, coverage = null, liquidations = null, oi = null, retentionMs = BROWSER_RETENTION_MS, depthMemoryMs = retentionMs, depthConcentrationLimit = 0, historyFetch = webHistoryFetch, recoveryBudget = RECOVERY_BUDGET, gridSteps, deferred = false }: EngineOptions = {}) {
     this.#retentionMs = retentionMs;
     this.#depthMemoryMs = depthMemoryMs;
+    this.#depthConcentrationLimit = ['BTC', 'ETH', 'SOL'].includes(coin.coin) ? depthConcentrationLimit : 0;
     this.#coin = coin; this.#venues = venues; this.#now = now; this.#get = get; this.#ping = ping; this.#historyFetch = historyFetch; this.#recoveryBudget = recoveryBudget;
     // A coin that trades less than BTC keeps smaller trades, groups and map cells (shared/coins.ts SCALES); BTC's are 1.
     this.#scale = SCALES[tier] ?? 1;
@@ -293,7 +297,7 @@ export class Engine {
   #build({ columns, footprint, prints, flow, absorption, coverage, liquidations, oi }: EngineStores, gridSteps?: ReadonlyMap<string, number>): void {
     const now = this.#clock, retentionMs = this.#retentionMs, scale = this.#scale;
     // A page keeps far fewer merged windows than a server (about 6 MB at most): it holds a day, and it may be a phone.
-    this.recorder = new DepthRecorder({ store: columns, now, retentionMs, memoryMs: this.#depthMemoryMs, minBinUsd: MIN_BIN_USD * scale, mergedCacheBins: 500_000, ...(gridSteps?.size ? { steps: new Map(gridSteps) } : {}) });
+    this.recorder = new DepthRecorder({ store: columns, now, retentionMs, memoryMs: this.#depthMemoryMs, concentrationLimit: this.#depthConcentrationLimit, minBinUsd: MIN_BIN_USD * scale, mergedCacheBins: 500_000, ...(gridSteps?.size ? { steps: new Map(gridSteps) } : {}) });
     this.footprints = new FootprintRecorder(footprint, now, retentionMs, scale);
     this.printStream = new PrintStream(prints, now, retentionMs, PRINT_FLOOR_USD * scale);
     // Minutes kept from before the footprint kept its lists of large orders get them from the prints kept beside them (a day at most, in
@@ -365,7 +369,7 @@ export class Engine {
   preview(columns: Pick<ColumnStore, 'load'>): boolean {
     if (!this.#waiting) return false;
     const store: ColumnStore = { load: since => columns.load(since), save: () => {}, prune: () => {} };
-    const recorder = new DepthRecorder({ store, now: this.#clock, retentionMs: this.#retentionMs, minBinUsd: MIN_BIN_USD * this.#scale, mergedCacheBins: PREVIEW_CACHE_BINS });
+    const recorder = new DepthRecorder({ store, now: this.#clock, retentionMs: this.#retentionMs, concentrationLimit: this.#depthConcentrationLimit, minBinUsd: MIN_BIN_USD * this.#scale, mergedCacheBins: PREVIEW_CACHE_BINS });
     this.#preview = recorder.columns.size ? recorder : null;
     return this.#preview !== null;
   }

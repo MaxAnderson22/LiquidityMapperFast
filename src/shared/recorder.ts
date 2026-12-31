@@ -55,7 +55,7 @@ export interface ColumnStore {
   rangeLt?(instrumentId: string, fromMs: number, toMs: number): LtMinute[];
 }
 /** An open minute: the USD per bin summed over its `n` samples, and the tracker summed over its `ltN` samples (null until the first). */
-interface Pending { t: number; n: number; step: number; bid: Map<number, number>; ask: Map<number, number>; lt: Float64Array | null; ltN: number }
+interface Pending { t: number; n: number; step: number; bid: Map<number, number>; ask: Map<number, number>; lt: Float64Array | null; ltN: number; selected?: Column }
 
 /** The tracker's mean from its sums over `n` samples (undefined when there were none). */
 const ltMean = (sums: Float64Array | null, n: number): Float32Array | undefined => sums && n > 0 ? Float32Array.from(sums, v => v / n) : undefined;
@@ -90,6 +90,52 @@ export function accumulateSide(side: SideLevels, step: number, into: Map<number,
  */
 export const MIN_BIN_USD = 10_000;
 export const KEEP_ALWAYS = 300;
+
+/** Explicit server opt-in; the browser and existing installations keep their detailed recordings. */
+export function depthHistoryLimit(mode: string | undefined, coin = 'BTC'): number {
+  if (!['BTC', 'ETH', 'SOL'].includes(coin)) return 0;
+  if (mode === undefined || mode === 'detailed') return 0;
+  if (mode === 'concentrations') return 160;
+  throw new Error('HLM_DEPTH_HISTORY must be detailed or concentrations');
+}
+
+/**
+ * Select observed concentrations, independently on each side. A previously selected positive bin never loses its place to a ranking
+ * change (even below the admission floor). Only an observed zero, or a real missing minute, releases its place. Consequently a full
+ * side can postpone a new wall: with this wire format, evicting a positive bin would look like it disappeared. No held value is copied
+ * forward. New candidates meet the financial floor; a local peak gets up to 30% extra priority over its dollar value. Same-price ties
+ * are deterministic. This is a recording policy of DepthRecorder, not a second book or an order/cancellation detector.
+ */
+export function concentrationColumn(column: Column, previous: Column | undefined, limit: number, floorUsd: number): Column {
+  const contiguous = previous && (previous.t === column.t || previous.t + COLUMN_MS === column.t) ? previous : undefined;
+  const selected = (side: 'bid' | 'ask'): Set<number> => {
+    const values = column[side], old = new Set<number>();
+    if (contiguous) for (let i = 0; i < contiguous.bins.length; i++) if (contiguous[side][i]! > 0) old.add(contiguous.bins[i]!);
+    const held: number[] = [], fresh: { i: number; score: number }[] = [];
+    for (let i = 0; i < values.length; i++) {
+      const usd = values[i]!;
+      if (!(usd > 0)) continue;
+      if (old.has(column.bins[i]!)) { held.push(i); continue; }
+      if (usd < floorUsd) continue;
+      const near: number[] = [];
+      for (let j = Math.max(0, i - 10); j < Math.min(values.length, i + 11); j++)
+        if (j !== i && Math.abs(column.bins[j]! - column.bins[i]!) <= 10 && values[j]! > 0) near.push(values[j]!);
+      near.sort((a, b) => a - b);
+      const median = near.length >= 3 ? near[Math.floor(near.length / 2)]! : usd;
+      const bonus = Math.min(3, Math.max(0, Math.log2(usd / median))) * 0.1;
+      fresh.push({ i, score: usd * (1 + bonus) });
+    }
+    // The first transition from detailed history may have more than the limit; thereafter all held bins fit.
+    held.sort((a, b) => values[b]! - values[a]! || column.bins[a]! - column.bins[b]!);
+    fresh.sort((a, b) => b.score - a.score || column.bins[a.i]! - column.bins[b.i]!);
+    return new Set([...held.slice(0, limit), ...fresh.slice(0, Math.max(0, limit - held.length)).map(c => c.i)]);
+  };
+  const bids = selected('bid'), asks = selected('ask');
+  const kept = [...new Set([...bids, ...asks])].sort((a, b) => a - b);
+  return { ...column, bins: Int32Array.from(kept, i => column.bins[i]!),
+    bid: Float32Array.from(kept, i => bids.has(i) ? column.bid[i]! : 0),
+    ask: Float32Array.from(kept, i => asks.has(i) ? column.ask[i]! : 0) };
+}
 
 function finalize(pending: Pick<Pending, 't' | 'n' | 'bid' | 'ask'> & Partial<Pick<Pending, 'lt' | 'ltN'>>, minBinUsd: number = MIN_BIN_USD): Column {
   const keys = new Set<number>([...pending.bid.keys(), ...pending.ask.keys()]);
@@ -224,6 +270,8 @@ export interface RecorderOptions {
   memoryMs?: number;
   /** The smallest bin kept once a column is large (MIN_BIN_USD; smaller for a coin that trades less than BTC). */
   minBinUsd?: number;
+  /** 0: original detailed policy. Positive: at most this many persistent concentrations per side and instrument-minute. */
+  concentrationLimit?: number;
   /** How many bins of merged windows are kept for the next question (MERGED_CACHE_BINS; less in a browser, which keeps a day and may be a phone). */
   mergedCacheBins?: number;
   /** How many bins of columns read back from the store are kept for the next question (COLD_CACHE_BINS). */
@@ -271,6 +319,7 @@ export class DepthRecorder {
   /** Where the retention began at the last prune (or at start): nothing older is answered, in memory or from the store. */
   #cutoff: number;
   readonly #minBinUsd: number;
+  readonly #concentrationLimit: number;
   /** Merged windows that have ended, by instrument, step and start, weighed in bins. */
   readonly #merged: KeptCache<Column>;
   /** How long reading columns back from the store has taken since the start (ms): the columns route logs each slice's share (`SLOW_LOG`). */
@@ -282,7 +331,9 @@ export class DepthRecorder {
    */
   readonly loading: Loading<{ instrumentId: string; column: Column; step: number }> | null = null;
 
-  constructor({ store = null, now = Date.now, steps = new Map(), retentionMs = RETENTION_MS, memoryMs = retentionMs, minBinUsd = MIN_BIN_USD, mergedCacheBins = MERGED_CACHE_BINS, coldCacheBins = COLD_CACHE_BINS, coldLtMinutes = COLD_LT_MINUTES, defer = false }: RecorderOptions = {}) {
+  constructor({ store = null, now = Date.now, steps = new Map(), retentionMs = RETENTION_MS, memoryMs = retentionMs, minBinUsd = MIN_BIN_USD, concentrationLimit = 0, mergedCacheBins = MERGED_CACHE_BINS, coldCacheBins = COLD_CACHE_BINS, coldLtMinutes = COLD_LT_MINUTES, defer = false }: RecorderOptions = {}) {
+    if (!Number.isSafeInteger(concentrationLimit) || concentrationLimit < 0 || concentrationLimit > 160) throw new Error('invalid depth concentration limit');
+    this.#concentrationLimit = concentrationLimit;
     this.#merged = new KeptCache(mergedCacheBins, now); this.#coldHours = new KeptCache(coldCacheBins, now); this.#coldLt = new KeptCache(coldLtMinutes, now);
     this.#store = store; this.#now = now; this.steps = steps; this.#retentionMs = retentionMs; this.#minBinUsd = minBinUsd;
     this.#readsBack = store !== null && typeof store.range === 'function' && typeof store.extent === 'function' && memoryMs < retentionMs;
@@ -340,6 +391,11 @@ export class DepthRecorder {
       for (const [bin, usd] of bid) pending.bid.set(bin, (pending.bid.get(bin) ?? 0) + usd);
       for (const [bin, usd] of ask) pending.ask.set(bin, (pending.ask.get(bin) ?? 0) + usd);
       pending.n += 1;
+      // Lock admissions as samples arrive, before any open-minute query. A change of rank inside the minute must not evict a level
+      // already shown. Most sides fill on their first sample; later samples keep only the normal full-book sums and tracker.
+      if (this.#concentrationLimit && (!pending.selected
+        || pending.selected.bid.filter(v => v > 0).length < this.#concentrationLimit
+        || pending.selected.ask.filter(v => v > 0).length < this.#concentrationLimit)) pending.selected = this.#finish(book.instrumentId, pending);
     }
     for (const [id, pending] of this.#pending) if (pending.t < minute) this.#commit(id, pending);
   }
@@ -355,7 +411,7 @@ export class DepthRecorder {
     list.pop();
     // A column holds the mean over its samples, an open minute the sum (the tracker over its own count: none when it was not kept).
     const ltN = last.lt && (last.ltN ?? 0) > 0 ? last.ltN! : 0;
-    const pending: Pending = { t: minute, n: last.n, step: this.steps.get(id)!, bid: new Map(), ask: new Map(), lt: ltN ? Float64Array.from(last.lt!, v => v * ltN) : null, ltN };
+    const pending: Pending = { t: minute, n: last.n, step: this.steps.get(id)!, bid: new Map(), ask: new Map(), lt: ltN ? Float64Array.from(last.lt!, v => v * ltN) : null, ltN, selected: last };
     for (let i = 0; i < last.bins.length; i++) { pending.bid.set(last.bins[i]!, last.bid[i]! * last.n); pending.ask.set(last.bins[i]!, last.ask[i]! * last.n); }
     return pending;
   }
@@ -363,12 +419,18 @@ export class DepthRecorder {
   #commit(id: string, pending: Pending): void {
     this.#pending.delete(id);
     if (pending.n === 0) return;
-    const column = finalize(pending, this.#minBinUsd);
+    const column = this.#finish(id, pending);
     const list = this.#list(id);
     const last = list[list.length - 1];
     if (last && last.t >= column.t) return;
     list.push(column);
     this.#persist(id, column, pending.step);
+  }
+
+  #finish(id: string, pending: Pending): Column {
+    if (!this.#concentrationLimit) return finalize(pending, this.#minBinUsd);
+    const previous = pending.selected ?? this.columns.get(id)?.at(-1);
+    return concentrationColumn(finalize(pending, 0), previous, this.#concentrationLimit, this.#minBinUsd);
   }
 
   /** Offer the store this column and any it refused before; a store that fails keeps them for the next try and does not stop the sampling. */
@@ -560,7 +622,7 @@ export class DepthRecorder {
   }
 
   query(instrumentId: string, from: number, to: number, stepMs = COLUMN_MS, close = false): Column[] {
-    const open = this.#pending.get(instrumentId), openColumn = open && open.n > 0 && open.t >= from && open.t < to ? finalize(open, this.#minBinUsd) : null;
+    const open = this.#pending.get(instrumentId), openColumn = open && open.n > 0 && open.t >= from && open.t < to ? this.#finish(instrumentId, open) : null;
     if (stepMs <= COLUMN_MS) {
       const inRange = this.#columnsIn(instrumentId, from, to); if (openColumn && (!inRange.length || openColumn.t > inRange[inRange.length - 1]!.t)) inRange.push(openColumn);
       return close ? inRange.map(c => closeOf(c, c.t)) : inRange;
@@ -585,7 +647,7 @@ export class DepthRecorder {
       if (openColumn && openColumn.t >= t && openColumn.t < end) columns.push(openColumn);
       for (let w = t, at = 0; w < end; w += stepMs) {
         let stop = at; while (stop < columns.length && columns[stop]!.t < w + stepMs) stop++;
-        const column = stop > at ? close ? closeOf(columns[stop - 1]!, w) : mergeWindow(columns, at, stop, w, this.#minBinUsd) : null;
+        const column = stop > at ? close ? closeOf(columns[stop - 1]!, w) : mergeWindow(columns, at, stop, w, this.#concentrationLimit ? 0 : this.#minBinUsd) : null;
         if (column) out.push(column);
         if (whole(w)) { const kept = column ?? { t: w, n: 0, bins: new Int32Array(0), bid: new Float32Array(0), ask: new Float32Array(0) }; this.#merged.set(keyOf(w), kept, weight(kept)); }
         at = stop;

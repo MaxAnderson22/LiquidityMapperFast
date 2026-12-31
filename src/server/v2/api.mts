@@ -16,7 +16,7 @@ import { BTC } from '../../shared/coins.ts';
 import type { OiEvent as OiPushItem } from '../../shared/connector.ts';
 import { TOUCH_HINT_MS } from '../../shared/levels.ts';
 import { COLUMNS_PER_REQUEST } from '../../shared/columns.ts';
-import { DepthRecorder, COLUMN_MS, COLD_CACHE_BINS, HOT_MS, MERGED_CACHE_BINS, RETENTION_MS, SAMPLE_MS, STALE_MS } from './recorder.mts';
+import { DepthRecorder, depthHistoryLimit, COLUMN_MS, COLD_CACHE_BINS, HOT_MS, MERGED_CACHE_BINS, RETENTION_MS, SAMPLE_MS, STALE_MS } from './recorder.mts';
 import { SqliteColumnStore } from './store.mts';
 import { encodeColumns, encodeLevels, encodeLt, encodeTape } from './wire.mts';
 import { validHalf } from '../../shared/lt-windows.ts';
@@ -183,7 +183,7 @@ function openRecordings({ dataDir, persist = true }: V2Options, defer: boolean):
   // Each opened on its own clock in the slow log (`open <recording>`): what a constructor reads before its turns begin holds the start.
   const opened = <T,>(name: string, open: () => T): T => { const t0 = performance.now(), made = open(); slow.slice(`open ${name}`, t0); return made; };
   // A day of columns in memory; older ones are read back from the store when a question reaches them, and kept (COLD_COLUMN_BINS).
-  const recorder = opened('depth', () => new DepthRecorder({ store, memoryMs: HOT_MS, coldCacheBins: COLD_COLUMN_BINS, mergedCacheBins: MERGED_COLUMN_BINS, defer }));
+  const recorder = opened('depth', () => new DepthRecorder({ store, concentrationLimit: depthHistoryLimit(process.env.HLM_DEPTH_HISTORY), memoryMs: HOT_MS, coldCacheBins: COLD_COLUMN_BINS, mergedCacheBins: MERGED_COLUMN_BINS, defer }));
   const footprint = opened('footprint', () => new FootprintRecorder(db, Date.now, HOT_MS, defer));
   const prints = opened('prints', () => new PrintStream(db, Date.now, defer));
   /** Liquidations from the venues that publish them (shared/liquidations.ts). */
